@@ -148,6 +148,9 @@ def test_variacion_por_cambio_suma_el_total(mini):
     assert ventana["ARQ-010"] == D("342.00") and ventana["ARQ-001"] == D("-85.50")  # −0.9 m² × 95
     assert vc["cambios"]["R5"]["variacion_cd"] == D("500.00")                       # +4 tomas × 125
     assert set(vc["cambios"]) == {"R1", "R2", "R3", "R4", "R5", "R6"} and "No aplicado" in vc["cemento"]
+    # el precio del acero se valora sobre las cantidades finales, igual que el efecto precio por partida
+    acero = next(e for e in mini.efectos(1, 2) if e.item == "EST-006")
+    assert vc["cambios"]["R6"]["tipo"] == "precio" and vc["cambios"]["R6"]["variacion_cd"] == acero.efecto_precio
 
 
 def test_fachada_como_motor(mini):
@@ -237,8 +240,11 @@ def test_oficial_variacion_por_cambio(motor_oficial):
     vc = motor_oficial.variacion_por_cambio()
     c = {r: x["variacion_cd"] for r, x in vc["cambios"].items()}
     assert c == {"R1": D("2304.00"), "R2": D("12800.00"), "R3": D("14496.10"), "R4": D("54152.80"),
-                 "R5": D("8000.00"), "R6": D("27103.78")}
-    assert vc["interaccion"] == D("4020.12") and vc["variacion_cd"] == D("122876.80")
+                 "R5": D("8000.00"), "R6": D("31243.00")}  # acero: (7.20 − 6.50) × 44,632.86 kg (q₂)
+    assert vc["interaccion"] == D("-119.10") and vc["variacion_cd"] == D("122876.80")  # columnas × losas
+    # Coincide con el efecto precio por partida y con el cálculo independiente (SUPUESTOS.md)
+    acero = next(e for e in motor_oficial.efectos(1, 2) if e.item == "EST-006")
+    assert acero.efecto_precio == vc["cambios"]["R6"]["variacion_cd"]
 
 
 @oficial

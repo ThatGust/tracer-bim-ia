@@ -23,8 +23,8 @@ python -m tracer.desafio data/desafio3 --app                                    
 | V01 | 832,093.00 | 83,209.30 | 66,567.44 | 176,736.55 | 1,158,606.29 |
 | V02 | 954,969.80 | 95,496.98 | 76,397.58 | 202,835.58 | 1,329,699.94 |
 
-ΔCD V01→V02 = 122,876.80. Por cambio (aislado): ventana +2,304.00 · piso +12,800.00 · columnas +14,496.10 · losas +54,152.80 · tomas +8,000.00 · acero +27,103.78 · interacción +4,020.12. Cemento no aplicado.
-Efecto precio solo en EST-006 (31,243.00); el resto es efecto cantidad.
+ΔCD V01→V02 = 122,876.80. Por cambio: ventana +2,304.00 · piso +12,800.00 · columnas +14,496.10 · losas +54,152.80 · tomas +8,000.00 (cambios de cantidad, aislados sobre V01) · acero +31,243.00 (cambio de precio, (p₂ − p₁) × q₂) · interacción columnas × losas −119.10. Cemento no aplicado.
+Efecto precio solo en EST-006 (31,243.00); el resto es efecto cantidad. **Contraste de Precisión:** el cálculo independiente (otra sesión, sin ver estos números) coincide partida por partida, en totales, desglose por cambio y auditoría.
 
 Auditoría: duplicado (fila 3, +884.45), código nulo (fila 4 → ARQ-001), unidad m² en EST-003 (fila 5), P.U. 850 en ARQ-006 (fila 6, +15,300.00), parcial 560 ≠ 650 (fila 7, −90.00); filas 2, 8, 9 y 10 control correcto. Impacto neto: S/ 16,094.45 cobrados de más.
 
