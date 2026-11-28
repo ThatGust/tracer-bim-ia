@@ -14,6 +14,7 @@ PERMISOS = {
     "escaneo/": ("tracer/escaneo/", "tests/test_escaneo", "data/escaneos/"),
     "visor/": ("tracer/visor/", "tests/test_visor"),
     "video/": ("video/",),
+    "seace/": ("tracer/ia/seace.py", "tests/test_seace", "docs/seace"),
     "desafio/": ("tracer/desafio/", "tests/test_desafio", "docs/desafio3"),
 }
 
