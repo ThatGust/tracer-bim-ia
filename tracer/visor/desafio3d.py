@@ -11,9 +11,9 @@ Fiel a los planos oficiales (``02_Planos_Arquitectonicos.pdf`` y
 - Vigas eje a eje con cara superior en ``z`` y peralte ``altura − espesor`` (116).
 - Losas 15 × 24 m con los huecos reales de escalera (X 5.8–8.0, Y 9–15) y
   ascensor (X 5.8–7.8, Y 17.2–19.2).
-- Muros exteriores, ventanas W01, puertas D01 y pisos P01/P02 en los cuadrantes
-  exactos de los departamentos D01–D04 (o en sus coordenadas explícitas si el
-  JSON las trae).
+- Fachadas cerradas sin aberturas entre paños, tabiquería interior privada entre
+  departamentos y cuartos, ventanas W01 en fachada exterior, puertas D01 SOLO en
+  el pasadizo interior (nunca hacia el exterior) y pisos P01/P02.
 
 No depende de ``tracer.core`` ni de ``tracer.desafio``; tampoco calcula montos
 ni metrados.
@@ -43,9 +43,12 @@ CLASE_POR_FAMILIA: dict[str, str] = {
 }
 
 ALTURA_PISO_DEFECTO = 3.0
+ALTURA_MURO_DEFECTO = 2.6
 ESPESOR_MURO_DEFECTO = 0.15
+ESPESOR_TABIQUE_INTERIOR = 0.10
+ESPESOR_MURO_PASADIZO = 0.12
 ESPESOR_VENTANA_DEFECTO = 0.22
-ESPESOR_PUERTA_DEFECTO = 0.19
+ESPESOR_PUERTA_DEFECTO = 0.18
 ESPESOR_PISO_ACABADO = 0.05
 ALFEIZAR_DEFECTO = 1.0
 
@@ -55,23 +58,30 @@ HUECOS_LOSA_DEFECTO: tuple[tuple[float, float, float, float], ...] = (
     (5.8, 7.8, 17.2, 19.2),    # Ascensor (2.00 × 2.00 m = 4.0 m²)
 )
 
-# Fachada exterior por departamento (edificio 15 × 24 m, 4 dptos/nivel):
-# D01/D03 en fachada oeste (x = 0.25), D02/D04 en fachada este (x = 14.75).
-_FACHADA_DPTO: dict[str, tuple[float, float]] = {
-    "D01": (0.25, 0.6),
-    "D02": (14.75, 0.6),
-    "D03": (0.25, 12.6),
-    "D04": (14.75, 12.6),
+# Paños de fachada oeste (x=0.25) y este (x=14.75) de eje a eje de columna (sin rendijas).
+_TRAMOS_FACHADA_DPTO: dict[str, tuple[float, tuple[tuple[float, float], tuple[float, float]]]] = {
+    "D01": (0.25, ((0.25, 6.00), (6.00, 12.00))),
+    "D02": (14.75, ((0.25, 6.00), (6.00, 12.00))),
+    "D03": (0.25, ((12.00, 18.00), (18.00, 23.75))),
+    "D04": (14.75, ((12.00, 18.00), (18.00, 23.75))),
+}
+
+# Puertas de ingreso de cada departamento en el pasadizo central (estructura interna, nunca fachada exterior).
+_PUERTA_INTERIOR_DPTO: dict[str, tuple[float, float]] = {
+    "D01": (5.80, 5.60),
+    "D02": (9.20, 5.60),
+    "D03": (5.80, 18.40),
+    "D04": (9.20, 18.40),
 }
 
 # Cuadrantes arquitectónicos exactos (02_Planos_Arquitectonicos.pdf p. 4 y p. 6):
 # D01 SW: X 0–5.8, Y 0–12 | D02 SE: X 9.2–15, Y 0–12
 # D03 NW: X 0–5.8, Y 12–24 | D04 NE: X 9.2–15, Y 12–24
 _PISOS_DPTO: dict[str, dict[str, tuple[float, float, float, float]]] = {
-    "D01": {"Piso dormitorio": (0.40, 5.65, 0.40, 3.55), "Piso sala-comedor": (0.40, 5.65, 3.70, 7.55)},
-    "D02": {"Piso dormitorio": (9.35, 14.60, 0.40, 3.55), "Piso sala-comedor": (9.35, 14.60, 3.70, 7.55)},
-    "D03": {"Piso sala-comedor": (0.40, 5.65, 16.45, 20.30), "Piso dormitorio": (0.40, 5.65, 20.45, 23.60)},
-    "D04": {"Piso sala-comedor": (9.35, 14.60, 16.45, 20.30), "Piso dormitorio": (9.35, 14.60, 20.45, 23.60)},
+    "D01": {"Piso dormitorio": (0.33, 5.74, 0.33, 3.57), "Piso sala-comedor": (0.33, 5.74, 3.67, 7.57)},
+    "D02": {"Piso dormitorio": (9.26, 14.67, 0.33, 3.57), "Piso sala-comedor": (9.26, 14.67, 3.67, 7.57)},
+    "D03": {"Piso sala-comedor": (0.33, 5.74, 16.43, 20.33), "Piso dormitorio": (0.33, 5.74, 20.43, 23.67)},
+    "D04": {"Piso sala-comedor": (9.26, 14.67, 16.43, 20.33), "Piso dormitorio": (9.26, 14.67, 20.43, 23.67)},
 }
 
 
@@ -297,17 +307,18 @@ def _muro_desde_coordenadas(
 def _muro_esquematico(
     reg: Mapping[str, Any], nombre: str, indice_en_dpto: int
 ) -> tuple[pv.PolyData | None, dict[str, float] | None]:
-    dpto = reg.get("departamento")
+    """Coloca el muro exterior de eje a eje de columna en la fachada del departamento (sin rendijas)."""
+    dpto = str(reg.get("departamento") or "")
     nivel = _num(reg, "nivel")
-    longitud = _num(reg, "longitud_m", "longitud")
-    altura = _num(reg, "altura_m", "altura")
+    altura = _num(reg, "altura_m", "altura") or ALTURA_MURO_DEFECTO
     espesor = _num(reg, "espesor_m", "espesor") or ESPESOR_MURO_DEFECTO
-    if dpto not in _FACHADA_DPTO or nivel is None or nivel < 1 or longitud is None or altura is None:
+    if dpto not in _TRAMOS_FACHADA_DPTO or nivel is None or nivel < 1:
         return None, None
 
-    x_fachada, y_base = _FACHADA_DPTO[str(dpto)]
-    y1 = y_base + indice_en_dpto * 6.0
-    y2 = y1 + longitud
+    x_fachada, tramos = _TRAMOS_FACHADA_DPTO[dpto]
+    if indice_en_dpto >= len(tramos):
+        return None, None
+    y1, y2 = tramos[indice_en_dpto]
     z1 = (nivel - 1.0) * ALTURA_PISO_DEFECTO
     z2 = z1 + altura
     malla = _caja_segmento_xy(
@@ -358,8 +369,9 @@ def _ventana_desde_coordenadas(reg: Mapping[str, Any], nombre: str) -> pv.PolyDa
 
 
 def _ventana_en_anfitrion(
-    reg: Mapping[str, Any], nombre: str, muro: dict[str, float], tiene_puerta: bool = False
+    reg: Mapping[str, Any], nombre: str, muro: dict[str, float]
 ) -> pv.PolyData | None:
+    """Centra la ventana W01 en su muro exterior anfitrión."""
     ancho = _num(reg, "ancho_m", "ancho")
     altura = _num(reg, "altura_m", "altura")
     if ancho is None or altura is None or ancho <= 0 or altura <= 0:
@@ -372,16 +384,10 @@ def _ventana_en_anfitrion(
         return None
 
     ux, uy = dx / largo_muro, dy / largo_muro
-    # Si el muro aloja puerta, desplaza la ventana al tramo libre (evita solapamiento puerta-ventana).
-    despl = largo_muro * (0.64 if tiene_puerta and largo_muro >= 3.5 else 0.5)
+    cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
     medio = min(ancho, largo_muro * 0.9) / 2.0
-    if despl + medio > largo_muro - 0.15:
-        despl = largo_muro - 0.15 - medio
-    if despl - medio < 0.15:
-        despl = max(medio, largo_muro / 2.0)
-
-    wx1, wy1 = x1 + ux * (despl - medio), y1 + uy * (despl - medio)
-    wx2, wy2 = x1 + ux * (despl + medio), y1 + uy * (despl + medio)
+    wx1, wy1 = cx - ux * medio, cy - uy * medio
+    wx2, wy2 = cx + ux * medio, cy + uy * medio
 
     # Sobresale levemente de ambas caras del muro para evitar z-fighting al resaltar.
     espesor = max(muro["espesor"] + 0.07, ESPESOR_VENTANA_DEFECTO)
@@ -395,28 +401,31 @@ def _ventana_en_anfitrion(
     )
 
 
-def _puerta_en_anfitrion(
-    reg: Mapping[str, Any], nombre: str, muro: dict[str, float]
-) -> pv.PolyData | None:
+def _puerta_interior(reg: Mapping[str, Any], nombre: str) -> pv.PolyData | None:
+    """Coloca la puerta D01 en el muro interno del pasadizo central (nunca en la fachada exterior)."""
+    dpto = str(reg.get("departamento") or "")
+    nivel = _num(reg, "nivel")
     ancho = _num(reg, "ancho_m", "ancho")
     altura = _num(reg, "altura_m", "altura")
-    if ancho is None or altura is None or ancho <= 0 or altura <= 0:
+    if dpto not in _PUERTA_INTERIOR_DPTO or nivel is None or nivel < 1 or ancho is None or altura is None:
         return None
-    x1, y1, x2, y2 = muro["x1"], muro["y1"], muro["x2"], muro["y2"]
-    dx, dy = x2 - x1, y2 - y1
-    largo_muro = math.hypot(dx, dy)
-    if largo_muro < ancho + 0.4:
+    if ancho <= 0 or altura <= 0:
         return None
 
-    ux, uy = dx / largo_muro, dy / largo_muro
-    inicio = 0.35
-    px1, py1 = x1 + ux * inicio, y1 + uy * inicio
-    px2, py2 = x1 + ux * (inicio + ancho), y1 + uy * (inicio + ancho)
-    espesor = max(muro["espesor"] + 0.04, ESPESOR_PUERTA_DEFECTO)
-    z_base = muro["z1"]
-    z_top = min(muro["z2"] - 0.05, z_base + altura)
+    x_pas, y_centro = _PUERTA_INTERIOR_DPTO[dpto]
+    z_base = (nivel - 1.0) * ALTURA_PISO_DEFECTO
+    z_top = z_base + min(altura, ALTURA_MURO_DEFECTO - 0.05)
     return _caja_segmento_xy(
-        px1, py1, px2, py2, espesor, z_base, z_top, "IfcDoor", nombre, str(reg.get("material") or "")
+        x_pas,
+        y_centro - ancho / 2.0,
+        x_pas,
+        y_centro + ancho / 2.0,
+        ESPESOR_PUERTA_DEFECTO,
+        z_base,
+        z_top,
+        "IfcDoor",
+        nombre,
+        str(reg.get("material") or ""),
     )
 
 
@@ -441,6 +450,55 @@ def _piso_esquematico(reg: Mapping[str, Any], nombre: str) -> pv.PolyData | None
     )
 
 
+def _cerramiento_nivel(nivel: int, altura: float = ALTURA_MURO_DEFECTO) -> pv.PolyData | None:
+    """Cerramientos norte/sur y tabiquería interna privada por nivel (sin huecos abiertos entre cuartos)."""
+    z1 = (nivel - 1.0) * ALTURA_PISO_DEFECTO
+    z2 = z1 + altura
+    e_ext = ESPESOR_MURO_DEFECTO
+    e_pas = ESPESOR_MURO_PASADIZO
+    e_int = ESPESOR_TABIQUE_INTERIOR
+
+    segmentos: list[tuple[float, float, float, float, float]] = [
+        # Fachada sur (y = 0.25): cierra D01 y D02; pisos 2–4 cierran también el pasadizo (piso 1 = acceso sur).
+        (0.25, 0.25, 5.80, 0.25, e_ext),
+        (9.20, 0.25, 14.75, 0.25, e_ext),
+        # Fachada norte (y = 23.75): cierre completo de extremo a extremo.
+        (0.25, 23.75, 14.75, 23.75, e_ext),
+        # Muros longitudinales del pasadizo central (x = 5.80 y x = 9.20): privacidad total entre pasadizo y dptos.
+        (5.80, 0.25, 5.80, 23.75, e_pas),
+        (9.20, 0.25, 9.20, 23.75, e_pas),
+        # Muros medianeros entre dptos. sur y norte (y = 12.00).
+        (0.25, 12.00, 5.80, 12.00, e_ext),
+        (9.20, 12.00, 14.75, 12.00, e_ext),
+        # Tabiques internos privados: dormitorios ↔ sala-comedor y sala-comedor ↔ cocina/baño (A-02 / A-03).
+        (0.25, 3.62, 5.80, 3.62, e_int),
+        (9.20, 3.62, 14.75, 3.62, e_int),
+        (0.25, 7.62, 5.80, 7.62, e_int),
+        (9.20, 7.62, 14.75, 7.62, e_int),
+        (0.25, 16.38, 5.80, 16.38, e_int),
+        (9.20, 16.38, 14.75, 16.38, e_int),
+        (0.25, 20.38, 5.80, 20.38, e_int),
+        (9.20, 20.38, 14.75, 20.38, e_int),
+        # División entre Dorm. 1 y Dorm. 2 en los 4 departamentos.
+        (3.00, 0.25, 3.00, 3.62, e_int),
+        (12.00, 0.25, 12.00, 3.62, e_int),
+        (3.00, 20.38, 3.00, 23.75, e_int),
+        (12.00, 20.38, 12.00, 23.75, e_int),
+    ]
+    if nivel >= 2:
+        segmentos.append((5.80, 0.25, 9.20, 0.25, e_ext))
+
+    bloques: list[pv.PolyData] = []
+    for x1, y1, x2, y2, esp in segmentos:
+        b = _caja_segmento_xy(x1, y1, x2, y2, esp, z1, z2, "IfcWall", f"Cerramiento N{nivel}")
+        if b is not None:
+            bloques.append(b)
+    if not bloques:
+        return None
+    malla = bloques[0] if len(bloques) == 1 else pv.merge(bloques)
+    return _etiquetar_malla(malla, "IfcWall", f"Cerramiento y tabiqueria Nivel {nivel}", "Ladrillo")
+
+
 def mallas_desafio(
     elementos: Iterable[Mapping[str, Any]],
     *,
@@ -462,10 +520,10 @@ def mallas_desafio(
         Si es ``True`` (por defecto), recorta los huecos de escalera y ascensor
         en las losas que declaran ``area_huecos_m2 > 0`` (o si se pasa ``huecos_losa``).
     incluir_esquematicos:
-        Si es ``True`` (por defecto), ubica muros exteriores, ventanas W01,
-        puertas D01 y pisos P01/P02 sin ``x1_m/y1_m`` en los cuadrantes oficiales
-        del edificio (``D01..D04``) para resaltar también W01 y P01 en cian.
-        Si es ``False``, omite elementos sin coordenadas explícitas.
+        Si es ``True`` (por defecto), ubica muros exteriores cerrados de eje a eje,
+        cerramientos norte/sur y tabiquería interna privada, ventanas W01 en fachada,
+        puertas D01 en el pasadizo interior y pisos P01/P02 en los cuadrantes oficiales
+        del edificio (``D01..D04``). Si es ``False``, omite elementos sin coordenadas explícitas.
     huecos_losa:
         Lista opcional de rectángulos ``(x_min, x_max, y_min, y_max)`` a recortar
         de las losas; por defecto usa los huecos oficiales (escalera y ascensor).
@@ -481,9 +539,9 @@ def mallas_desafio(
     mallas: dict[str, pv.PolyData] = {}
     muros_info: dict[str, dict[str, float]] = {}
     conteo_muro_dpto: dict[tuple[int, str], int] = {}
+    niveles_esquematicos: set[int] = set()
     ventanas_pendientes: list[Mapping[str, Any]] = []
     puertas_pendientes: list[Mapping[str, Any]] = []
-    muros_con_puerta: set[str] = set()
 
     for reg in registros:
         guid = reg.get("id")
@@ -523,6 +581,8 @@ def mallas_desafio(
                 malla, info = _muro_esquematico(reg, nombre, idx)
                 if malla is not None:
                     conteo_muro_dpto[clave_dpto] = idx + 1
+                    if nivel_n is not None and nivel_n >= 1:
+                        niveles_esquematicos.add(int(nivel_n))
             if malla is not None and info is not None:
                 mallas[guid_str] = malla
                 muros_info[guid_str] = info
@@ -530,23 +590,25 @@ def mallas_desafio(
             ventanas_pendientes.append(reg)
         elif fam_str == "Puerta":
             puertas_pendientes.append(reg)
-            if reg.get("id_anfitrion"):
-                muros_con_puerta.add(str(reg["id_anfitrion"]))
         elif fam_str in ("Piso sala-comedor", "Piso dormitorio") and incluir_esquematicos:
             malla = _piso_esquematico(reg, nombre)
             if malla is not None:
                 mallas[guid_str] = malla
+
+    if incluir_esquematicos:
+        for nivel in sorted(niveles_esquematicos):
+            cerr = _cerramiento_nivel(nivel)
+            if cerr is not None:
+                mallas[f"__cerramiento_N{nivel}"] = cerr
 
     for reg in puertas_pendientes:
         if not incluir_esquematicos:
             continue
         guid_str = str(reg["id"])
         nombre = f"{reg['familia']} {guid_str}"
-        anfitrion = reg.get("id_anfitrion")
-        if anfitrion is not None and str(anfitrion) in muros_info:
-            malla = _puerta_en_anfitrion(reg, nombre, muros_info[str(anfitrion)])
-            if malla is not None:
-                mallas[guid_str] = malla
+        malla = _puerta_interior(reg, nombre)
+        if malla is not None:
+            mallas[guid_str] = malla
 
     for reg in ventanas_pendientes:
         guid_str = str(reg["id"])
@@ -555,10 +617,7 @@ def mallas_desafio(
         if malla is None and incluir_esquematicos:
             anfitrion = reg.get("id_anfitrion")
             if anfitrion is not None and str(anfitrion) in muros_info:
-                aid = str(anfitrion)
-                malla = _ventana_en_anfitrion(
-                    reg, nombre, muros_info[aid], tiene_puerta=(aid in muros_con_puerta)
-                )
+                malla = _ventana_en_anfitrion(reg, nombre, muros_info[str(anfitrion)])
         if malla is not None:
             mallas[guid_str] = malla
 

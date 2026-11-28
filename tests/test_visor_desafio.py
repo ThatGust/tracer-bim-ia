@@ -154,9 +154,12 @@ def test_mallas_desafio_geometria_estructura():
     assert np.allclose(losa.bounds, [0.0, 15.0, 0.0, 24.0, 2.8, 3.0], atol=1e-6)
     assert str(losa.field_data["clase_ifc"][0]) == "IfcSlab"
     assert np.isclose(losa.volume, (360.0 - 17.2) * 0.2, atol=1e-2)
-    # Piso P01 y puerta D01 presentes con su id para resaltar R2 y acabados.
+    # Piso P01 presente con su id para resaltar R2; puerta D01 en el pasadizo interior (nunca fachada exterior).
     assert "N1-D01-P01" in mallas and str(mallas["N1-D01-P01"].field_data["clase_ifc"][0]) == "IfcCovering"
     assert "N1-D01-D01" in mallas and str(mallas["N1-D01-D01"].field_data["clase_ifc"][0]) == "IfcDoor"
+    puerta_b = mallas["N1-D01-D01"].bounds
+    assert 5.5 < (puerta_b[0] + puerta_b[1]) / 2.0 < 6.1  # pasadizo interior x = 5.80, no fachada x = 0.25
+    assert "__cerramiento_N1" in mallas
 
 
 def test_mallas_desafio_opciones_losas_y_esquematicos():
@@ -317,8 +320,8 @@ def test_mallas_desafio_con_json_oficial_si_existe():
     datos = json.loads(ruta.read_text(encoding="utf-8"))
     v01 = datos["versiones"]["V01"]
     mallas = mallas_desafio(v01)
-    # 80 col + 52 vx + 64 vy + 4 losas + 32 muros + 16 ventanas + 16 puertas + 32 pisos = 296.
-    assert len(mallas) == 296
+    # 80 col + 52 vx + 64 vy + 4 losas + 32 muros + 16 ventanas + 16 puertas + 32 pisos + 4 cerramientos = 300.
+    assert len(mallas) == 300
     assert "C-N1-A1" in mallas and "N1-D01-W01" in mallas and "N1-D01-P01" in mallas and "L-N4" in mallas
     estricto = mallas_desafio(v01, incluir_esquematicos=False)
     assert len(estricto) == 200
