@@ -15,6 +15,7 @@ from tracer.contratos import EventoRanuras, Version
 from tracer.core.motor import Motor
 from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila
 from tracer.ui.informe import InformeVariacion
+from tracer.ui.trazabilidad import Trazabilidad
 
 ORIGENES = {
     "regla": ("✓ Regla confirmada", "#0F766E"),
@@ -130,6 +131,7 @@ class VentanaPrincipal(QMainWindow):
              "Δ vs contrato", "Origen"), expandir=1,
         )
         self.tabla.setAccessibleName("Presupuesto S10")
+        self.tabla.cellActivated.connect(self._abrir_trazabilidad_tabla)
         presupuesto.addWidget(self.tabla)
         centro.addWidget(panel)
         centro.setSizes([310, 390])
@@ -250,7 +252,8 @@ class VentanaPrincipal(QMainWindow):
         base = self.motor.presupuesto(self.contrato)
         self.diferencias = {d.item: d for d in self.motor.comparar(self.contrato, version)}
         self.partidas = {p.item: p for p in presupuesto.partidas}
-        eliminadas = {p.item: p for p in base.partidas if p.item not in self.partidas}
+        self.eliminadas = {p.item: p for p in base.partidas if p.item not in self.partidas}
+        eliminadas = self.eliminadas
         self.titulo_presupuesto.setText(f"Presupuesto S10 · v{version}  /  Contrato v{self.contrato}")
         self.tabla.setRowCount(len(self.partidas) + len(eliminadas))
         for fila, item in enumerate(sorted(self.partidas.keys() | eliminadas.keys())):
@@ -268,7 +271,6 @@ class VentanaPrincipal(QMainWindow):
             ), numericas=(3, 4, 5, 6))
             mostrar_variacion(self.tabla.item(fila, 6), diferencia.variacion if diferencia else 0)
             self.tabla.item(fila, 7).setForeground(QColor(color))
-        self.partidas.update(eliminadas)
         self._mostrar_totales(presupuesto, base)
         if self.informe is not None and self.informe.isVisible():
             self.informe.actualizar(self.contrato, version, list(self.diferencias.values()))
@@ -279,10 +281,34 @@ class VentanaPrincipal(QMainWindow):
     def _abrir_informe(self):
         if self.informe is None:
             self.informe = InformeVariacion(self.motor, self)
+            self.informe.tabla.cellActivated.connect(self._abrir_trazabilidad_informe)
         self.informe.actualizar(self.contrato, self.selector_version.currentData(), list(self.diferencias.values()))
         self.informe.show()
         self.informe.raise_()
         self.informe.activateWindow()
+
+    def _abrir_trazabilidad_tabla(self, fila, _columna):
+        self._abrir_trazabilidad(self.tabla.item(fila, 0).text(), self)
+
+    def _abrir_trazabilidad_informe(self, fila, _columna):
+        self._abrir_trazabilidad(self.informe.tabla.item(fila, 0).text(), self.informe)
+
+    def _abrir_trazabilidad(self, item, parent):
+        version = self.selector_version.currentData()
+        partida = self.partidas.get(item)
+        if partida is None:
+            version = self.contrato
+            partida = self.eliminadas[item]
+
+        def encuadrar(guid):
+            self.selector_version.setCurrentIndex(self.selector_version.findData(version))
+            self.raise_()
+            self.activateWindow()
+            self.visor.encuadrar(guid)
+
+        dialogo = Trazabilidad(self.motor, partida, version, self.diferencias.get(item),
+                               encuadrar if self.visor is not None else None, parent)
+        dialogo.open()
 
     def _mostrar_totales(self, presupuesto, base):
         for etiqueta_importe, abreviatura, importe in (

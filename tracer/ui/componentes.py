@@ -61,17 +61,21 @@ def crear_tabla(columnas, expandir):
 def poner_fila(tabla, fila, valores, numericas=()):
     for columna, valor in enumerate(valores):
         celda = QTableWidgetItem(str(valor))
+        celda.setToolTip(celda.text())
         if columna in numericas:
             celda.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         tabla.setItem(fila, columna, celda)
 
 
 def mostrar_variacion(celda, monto):
+    texto, color = formato_variacion(monto)
+    celda.setText(texto)
+    celda.setForeground(QColor(color))
+
+
+def formato_variacion(monto):
     if monto > 0:
-        celda.setText(f"▲ +{monto:,.2f}")
-        celda.setForeground(QColor("#B42318"))
-    elif monto < 0:
-        celda.setText(f"▼ −{abs(monto):,.2f}")
-        celda.setForeground(QColor("#1E6B3A"))
-    else:
-        celda.setText("—")
+        return f"▲ +{monto:,.2f}", "#B42318"
+    if monto < 0:
+        return f"▼ −{abs(monto):,.2f}", "#1E6B3A"
+    return "—", "#4A5A70"

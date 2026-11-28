@@ -1,5 +1,6 @@
 """Flujos de escritorio con el motor real y sin pantalla."""
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 
@@ -17,6 +18,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 @pytest.fixture
 def ventana(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setitem(sys.modules, "tracer.visor.visor3d", None)
     aplicacion = QApplication.instance() or QApplication([])
     ventana = VentanaPrincipal(Motor(versiones=tmp_path / "versiones.jsonl"))
     yield ventana
@@ -69,3 +71,21 @@ def test_informe_abierto_sigue_la_version(ventana):
     assert "plantilla" in ventana.informe.origen.text()
     assert ventana.informe.tabla.rowCount() == 3
     assert "748.80" in ventana.informe.tecnico.toPlainText()
+
+
+def test_trazabilidad_enlaza_apu_metrado_y_elemento(ventana):
+    ventana.botones_ranuras["R1"]["ancha"].click()
+    QApplication.processEvents()
+    fila = next(f for f in range(ventana.tabla.rowCount()) if ventana.tabla.item(f, 0).text() == "08.01.01")
+    ventana.tabla.cellActivated.emit(fila, 0)
+
+    from tracer.ui.trazabilidad import Trazabilidad
+
+    dialogo = ventana.findChild(Trazabilidad)
+    assert "748.80" in dialogo.variacion.text()
+    assert "520.00" in dialogo.precio.text()
+    assert dialogo.insumos.rowCount() == len(ventana.motor.apu("08.01.01").insumos)
+    assert dialogo.insumos.item(0, 7).text() == ventana.motor.apu("08.01.01").insumos[0].fuente
+    assert "IfcWindow" in dialogo.elemento.text()
+    assert dialogo.guid in ventana.diferencias["08.01.01"].guids
+    assert not dialogo.boton_visor.isEnabled()
