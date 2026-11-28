@@ -38,6 +38,12 @@ class Motor:
                 if p["item"] in confirmadas:
                     p["confirmada"] = True
         self.apus, self.manuales = presupuesto.cargar_apu(self.data / "apu.json")
+        # Fork SEACE: precios transcritos de expedientes técnicos y confirmados por el revisor
+        # (python -m tracer.ia.seace confirmar ...). Mismo lugar que las confirmaciones: fuera de git.
+        self.ruta_precios = self._ruta_confirmadas.with_name("precios_confirmados.json")
+        if self.ruta_precios.exists():
+            confirmados, _ = presupuesto.cargar_apu(self.ruta_precios, estricto=False)
+            self.apus.update({k: v for k, v in confirmados.items() if k in self.apus})
         self.ranuras = json.loads((self.data / "ranuras.json").read_text(encoding="utf-8"))
         self.registro = RegistroVersiones(versiones or self.data / "versiones.jsonl", self.data / "versiones_inicial.jsonl")
         self.ia = Clasificador(self.data / "ia_cache.json", self.apus)

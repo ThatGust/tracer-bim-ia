@@ -15,14 +15,17 @@ def r(x: Decimal) -> Decimal:
     return x.quantize(DOS, rounding=ROUND_HALF_UP)
 
 
-def cargar_apu(ruta: str | Path) -> tuple[dict[str, Apu], dict[str, Decimal]]:
+def cargar_apu(ruta: str | Path, estricto: bool = True) -> tuple[dict[str, Apu], dict[str, Decimal]]:
+    """`estricto=False` (precios de expedientes reales): los parciales impresos vienen redondeados, así que
+    la suma de insumos puede diferir unos céntimos del precio unitario impreso; manda el P.U. impreso
+    (la verificación de tolerancia se hace al confirmar, en tracer/ia/seace.py)."""
     data = json.loads(Path(ruta).read_text(encoding="utf-8"))
     apus = {}
     for a in data["apu"]:
         insumos = tuple(Insumo(i["codigo"], i["descripcion"], i["unidad"], i["tipo"], Decimal(i["cantidad"]),
                                Decimal(i["precio"]), i["fuente"]) for i in a.get("insumos", []))
         apu = Apu(a["item"], a["descripcion"], a["unidad"], Decimal(a["precio_unitario"]), insumos, a.get("fuente", "[por confirmar]"))
-        if insumos and sum(i.parcial for i in insumos) != apu.precio_unitario:
+        if estricto and insumos and sum(i.parcial for i in insumos) != apu.precio_unitario:
             raise ValueError(f"APU {apu.item}: la suma de insumos no da el precio unitario")
         apus[apu.item] = apu
     manuales = {m["item"]: Decimal(m["metrado"]) for m in data.get("manuales", [])}

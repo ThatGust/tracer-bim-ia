@@ -9,6 +9,9 @@ dist/
 *.spec
 .DS_Store
 data/plantillas_confirmadas.json
+# Fork SEACE: PDF descargados, propuestas de la IA y precios confirmados (locales)
+data/seace/
+data/precios_confirmados.json
 video/**/*.mp4
 video/**/*.mov
 video/**/*.wav
