@@ -1,0 +1,423 @@
+"""Visor 3D de modelos IFC para Tracer basado en IfcOpenShell + PyVistaQt."""
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+os.environ.setdefault("QT_API", "pyside6")
+
+import ifcopenshell
+import ifcopenshell.geom
+import ifcopenshell.util.element as ue
+import numpy as np
+import pyvista as pv
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from pyvistaqt import QtInteractor
+
+# Degradado claro del fondo del visor (encargo).
+FONDO_SUPERIOR = "#F4F6F9"
+FONDO_INFERIOR = "#DCE3EB"
+
+# Colores semánticos de resaltado (encargo).
+COLORES_RESALTADO: dict[str, str] = {
+    "seleccion": "#E8A33D",  # ámbar
+    "ia": "#5B21B6",         # violeta
+    "obra": "#0369A1",       # cian
+}
+
+# Colores base (hex, opacidad) por clase IFC.
+ESTILO_CLASE: dict[str, tuple[str, float]] = {
+    "IfcWall": ("#D9A791", 1.0),
+    "IfcWallStandardCase": ("#D9A791", 1.0),
+    "IfcSlab": ("#B8C2CC", 1.0),
+    "IfcWindow": ("#6BB6E8", 0.45),
+    "IfcDoor": ("#A47148", 1.0),
+    "IfcCovering": ("#D8D2C5", 1.0),
+    "IfcColumn": ("#9AA6B2", 1.0),
+    "IfcBeam": ("#9AA6B2", 1.0),
+    "IfcFooting": ("#8C98A4", 1.0),
+    "IfcStair": ("#B0BAC4", 1.0),
+    "IfcRailing": ("#64748B", 1.0),
+    "IfcBuildingElementProxy": ("#94A3B8", 1.0),
+}
+ESTILO_POR_DEFECTO: tuple[str, float] = ("#CBD5E1", 1.0)
+
+CLASES_EXCLUIDAS = ("IfcOpeningElement", "IfcSpace")
+
+AMBIENTE_BASE = 0.32
+AMBIENTE_RESALTADO = 0.50
+
+
+@dataclass(frozen=True)
+class _MetaElemento:
+    """Metadatos mínimos de un elemento IFC relevantes para el visor."""
+
+    guid: str
+    clase: str
+    nombre: str
+    ranura: str | None = None
+    variante: str | None = None
+    marcador: int | None = None
+
+
+def _extraer_mallas_modelo(modelo: ifcopenshell.file) -> dict[str, pv.PolyData]:
+    """Construye una malla pyvista.PolyData por GlobalId a partir de un modelo IFC abierto."""
+    config = ifcopenshell.geom.settings()
+    try:
+        config.set("use-world-coords", True)
+    except Exception:
+        config.set(config.USE_WORLD_COORDS, True)
+
+    iterador = ifcopenshell.geom.iterator(config, modelo, exclude=list(CLASES_EXCLUIDAS))
+    mallas: dict[str, pv.PolyData] = {}
+    if not iterador.initialize():
+        return mallas
+
+    while True:
+        forma = iterador.get()
+        geometria = forma.geometry
+        verts = np.asarray(geometria.verts, dtype=np.float64)
+        faces = np.asarray(geometria.faces, dtype=np.int64)
+        if verts.size > 0 and faces.size > 0:
+            puntos = verts.reshape(-1, 3)
+            triangulos = faces.reshape(-1, 3)
+            caras_vtk = np.hstack(
+                (np.full((triangulos.shape[0], 1), 3, dtype=np.int64), triangulos)
+            ).ravel()
+            malla = pv.PolyData(puntos, caras_vtk)
+            guid = forma.guid
+            if guid in mallas:
+                mallas[guid] = mallas[guid].merge(malla)
+            else:
+                mallas[guid] = malla
+        if not iterador.next():
+            break
+
+    return mallas
+
+
+def _extraer_metadatos_modelo(modelo: ifcopenshell.file, guids: set[str]) -> dict[str, _MetaElemento]:
+    """Lee clase, nombre y Pset Tracer_Variante de los elementos presentes en la escena."""
+    metadatos: dict[str, _MetaElemento] = {}
+    for guid in guids:
+        elemento = modelo.by_guid(guid)
+        if elemento is None:
+            continue
+        psets = ue.get_psets(elemento)
+        var = psets.get("Tracer_Variante", {})
+        metadatos[guid] = _MetaElemento(
+            guid=guid,
+            clase=elemento.is_a(),
+            nombre=getattr(elemento, "Name", None) or "",
+            ranura=var.get("Ranura"),
+            variante=var.get("Variante"),
+            marcador=var.get("Marcador"),
+        )
+    return metadatos
+
+
+def cargar_mallas(ruta: str | Path) -> dict[str, pv.PolyData]:
+    """Carga un archivo IFC y devuelve un diccionario GlobalId -> pyvista.PolyData sin abrir ventana."""
+    modelo = ifcopenshell.open(str(ruta))
+    return _extraer_mallas_modelo(modelo)
+
+
+def _cargar_escena(ruta: str | Path) -> tuple[dict[str, pv.PolyData], dict[str, _MetaElemento]]:
+    """Abre el IFC una sola vez y obtiene tanto las mallas como sus metadatos."""
+    modelo = ifcopenshell.open(str(ruta))
+    mallas = _extraer_mallas_modelo(modelo)
+    metadatos = _extraer_metadatos_modelo(modelo, set(mallas.keys()))
+    return mallas, metadatos
+
+
+def _es_offscreen() -> bool:
+    return (
+        bool(pv.OFF_SCREEN)
+        or os.environ.get("PYVISTA_OFF_SCREEN", "").strip().lower() in {"1", "true", "yes"}
+        or os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen"
+    )
+
+
+class Visor3D(QWidget):
+    """Widget Qt que renderiza un modelo IFC en 3D y permite filtrar variantes y resaltar por GlobalId."""
+
+    elemento_clic = Signal(str)
+
+    def __init__(self, ruta_ifc: str | Path, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ruta_ifc = Path(ruta_ifc)
+        offscreen = _es_offscreen()
+        if offscreen:
+            pv.OFF_SCREEN = True
+
+        self._mallas, self._metadatos = _cargar_escena(self.ruta_ifc)
+        self._actores: dict[str, object] = {}
+        self._actor_a_guid: dict[int, str] = {}
+        self._estilo_base: dict[str, tuple[str, float]] = {}
+        self._resaltados: dict[str, str] = {}
+        self._visibles: dict[str, bool] = {}
+        self._estado_ranuras: dict[str, str] = {}
+        self._cerrado = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self._plotter = QtInteractor(self, off_screen=offscreen, auto_update=False)
+        layout.addWidget(self._plotter.interactor)
+        self._plotter.set_background(FONDO_INFERIOR, top=FONDO_SUPERIOR)
+
+        self._construir_escena()
+        self._configurar_picking()
+        self._ajustar_vista_inicial()
+
+    def _construir_escena(self) -> None:
+        for guid, malla in self._mallas.items():
+            meta = self._metadatos.get(guid)
+            clase = meta.clase if meta is not None else ""
+            color, opacidad = ESTILO_CLASE.get(clase, ESTILO_POR_DEFECTO)
+            actor = self._plotter.add_mesh(
+                malla,
+                name=guid,
+                color=color,
+                opacity=opacidad,
+                smooth_shading=False,
+                ambient=AMBIENTE_BASE,
+                diffuse=0.70,
+                specular=0.15,
+                reset_camera=False,
+            )
+            self._actores[guid] = actor
+            self._actor_a_guid[id(actor)] = guid
+            self._estilo_base[guid] = (color, opacidad)
+            self._visibles[guid] = True
+
+    def _configurar_picking(self) -> None:
+        try:
+            self._plotter.enable_mesh_picking(
+                callback=self._al_seleccionar_actor,
+                show=False,
+                use_actor=True,
+                left_clicking=True,
+                show_message=False,
+                picker="cell",
+            )
+        except Exception:
+            # En entornos sin soporte completo de picking interactivo mantenemos el visor operativo.
+            pass
+
+    def _al_seleccionar_actor(self, actor: object | None) -> None:
+        if actor is None:
+            return
+        guid = self._actor_a_guid.get(id(actor))
+        if guid is None:
+            nombre = getattr(actor, "name", None)
+            if isinstance(nombre, str) and nombre in self._actores:
+                guid = nombre
+        if guid is not None and self._visibles.get(guid, True):
+            self.elemento_clic.emit(guid)
+
+    def _ajustar_vista_inicial(self) -> None:
+        if not self._mallas:
+            return
+        try:
+            self._plotter.view_isometric()
+            self._plotter.reset_camera()
+        except Exception:
+            pass
+        self._renderizar()
+
+    def _renderizar(self) -> None:
+        if self._cerrado:
+            return
+        try:
+            self._plotter.render()
+        except Exception:
+            pass
+
+    def _aplicar_estilo_actor(self, guid: str, color: str, opacidad: float, ambiente: float) -> None:
+        actor = self._actores[guid]
+        prop = actor.prop if hasattr(actor, "prop") else actor.GetProperty()
+        rgb = pv.Color(color).float_rgb
+        if hasattr(prop, "SetColor"):
+            prop.SetColor(*rgb)
+            prop.SetOpacity(opacidad)
+            prop.SetAmbient(ambiente)
+        else:
+            prop.color = rgb
+            prop.opacity = opacidad
+            prop.ambient = ambiente
+
+    def _restaurar_actor(self, guid: str) -> None:
+        if guid not in self._actores:
+            return
+        color, opacidad = self._estilo_base[guid]
+        self._aplicar_estilo_actor(guid, color, opacidad, AMBIENTE_BASE)
+        self._resaltados.pop(guid, None)
+
+    def mostrar_estado(self, ranuras: dict[str, str]) -> None:
+        """Oculta las variantes inactivas (Pset Tracer_Variante) y muestra las activas."""
+        self._estado_ranuras.update(ranuras)
+        for guid, actor in self._actores.items():
+            meta = self._metadatos.get(guid)
+            if meta is None or meta.ranura is None:
+                continue
+            if meta.ranura not in self._estado_ranuras:
+                continue
+            visible = meta.variante == self._estado_ranuras[meta.ranura]
+            actor.SetVisibility(visible)
+            self._visibles[guid] = visible
+        self._renderizar()
+
+    def resaltar(self, guids: list[str], modo: str = "seleccion") -> None:
+        """Resalta los elementos indicados según el modo semántico.
+
+        Modos soportados:
+        - 'seleccion': ámbar (#E8A33D)
+        - 'ia': violeta (#5B21B6)
+        - 'obra': cian (#0369A1)
+        - 'limpiar': restaura los guids indicados (o todos si la lista está vacía)
+        """
+        if modo == "limpiar":
+            objetivos = list(guids) if guids else list(self._resaltados.keys())
+            for guid in objetivos:
+                self._restaurar_actor(guid)
+            self._renderizar()
+            return
+
+        if modo not in COLORES_RESALTADO:
+            modos_validos = ", ".join((*COLORES_RESALTADO.keys(), "limpiar"))
+            raise ValueError(f"Modo de resaltado no válido: '{modo}'. Usa uno de: {modos_validos}.")
+
+        # Limpia resaltados anteriores del mismo modo antes de aplicar los nuevos.
+        previos_mismo_modo = [g for g, m in self._resaltados.items() if m == modo]
+        for guid in previos_mismo_modo:
+            self._restaurar_actor(guid)
+
+        color_resaltado = COLORES_RESALTADO[modo]
+        for guid in guids:
+            if guid not in self._actores:
+                continue
+            _, opacidad_base = self._estilo_base[guid]
+            self._aplicar_estilo_actor(
+                guid,
+                color_resaltado,
+                max(opacidad_base, 0.85),
+                AMBIENTE_RESALTADO,
+            )
+            self._resaltados[guid] = modo
+
+        self._renderizar()
+
+    def encuadrar(self, guid: str) -> None:
+        """Centra la cámara en el elemento indicado y lo resalta como selección."""
+        malla = self._mallas.get(guid)
+        if malla is None:
+            return
+
+        self.resaltar([guid], "seleccion")
+
+        xmin, xmax, ymin, ymax, zmin, zmax = malla.bounds
+        centro = np.array(
+            [(xmin + xmax) / 2.0, (ymin + ymax) / 2.0, (zmin + zmax) / 2.0],
+            dtype=np.float64,
+        )
+        diagonal = float(np.linalg.norm([xmax - xmin, ymax - ymin, zmax - zmin]))
+        distancia = max(diagonal * 2.5, 0.5)
+        direccion = np.array([1.0, -1.0, 0.8], dtype=np.float64)
+        direccion /= np.linalg.norm(direccion)
+        posicion = centro + direccion * distancia
+
+        try:
+            camara = self._plotter.camera
+            camara.focal_point = tuple(centro.tolist())
+            camara.position = tuple(posicion.tolist())
+            camara.up = (0.0, 0.0, 1.0)
+            self._plotter.reset_camera_clipping_range()
+        except Exception:
+            pass
+        self._renderizar()
+
+    def closeEvent(self, evento) -> None:
+        if not self._cerrado:
+            self._cerrado = True
+            try:
+                self._plotter.close()
+            except Exception:
+                pass
+        super().closeEvent(evento)
+
+
+class _VentanaDemoVisor(QWidget):
+    """Ventana auxiliar para prueba manual (`python -m tracer.visor.visor3d`)."""
+
+    def __init__(self, ruta_ifc: Path):
+        super().__init__()
+        self.visor = Visor3D(ruta_ifc, self)
+        self._estado = {"R1": "normal", "R2": "ceramico"}
+        self.visor.mostrar_estado(self._estado)
+        self.visor.elemento_clic.connect(self._al_clicar)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.visor)
+
+        self.resize(1024, 680)
+        self._actualizar_titulo()
+
+    def _actualizar_titulo(self, extra: str = "") -> None:
+        r1 = self._estado.get("R1", "?")
+        r2 = self._estado.get("R2", "?")
+        sufijo = f" · {extra}" if extra else ""
+        self.setWindowTitle(
+            f"Tracer · Visor 3D [R1={r1}, R2={r2}] (1: R1 normal | 2: R1 ancha | 0: limpiar){sufijo}"
+        )
+
+    def _al_clicar(self, guid: str) -> None:
+        self.visor.resaltar([guid], "seleccion")
+        meta = self.visor._metadatos.get(guid)
+        nombre = meta.nombre if meta and meta.nombre else guid
+        print(f"Clic en elemento: {nombre} ({guid})")
+        self._actualizar_titulo(f"Seleccionado: {nombre}")
+
+    def keyPressEvent(self, evento: QKeyEvent) -> None:
+        tecla = evento.key()
+        if tecla == Qt.Key.Key_1:
+            self._estado["R1"] = "normal"
+            self.visor.mostrar_estado(self._estado)
+            self._actualizar_titulo()
+        elif tecla == Qt.Key.Key_2:
+            self._estado["R1"] = "ancha"
+            self.visor.mostrar_estado(self._estado)
+            self._actualizar_titulo()
+        elif tecla == Qt.Key.Key_3:
+            self._estado["R2"] = "vinilico"
+            self.visor.mostrar_estado(self._estado)
+            self._actualizar_titulo()
+        elif tecla == Qt.Key.Key_4:
+            self._estado["R2"] = "ceramico"
+            self.visor.mostrar_estado(self._estado)
+            self._actualizar_titulo()
+        elif tecla in (Qt.Key.Key_0, Qt.Key.Key_Escape):
+            self.visor.resaltar([], "limpiar")
+            self.visor._ajustar_vista_inicial()
+            self._actualizar_titulo()
+        else:
+            super().keyPressEvent(evento)
+
+
+def main() -> int:
+    ruta_defecto = Path(__file__).resolve().parents[2] / "data" / "vivienda_demo.ifc"
+    ruta = Path(sys.argv[1]) if len(sys.argv) > 1 else ruta_defecto
+    app = QApplication.instance() or QApplication(sys.argv)
+    ventana = _VentanaDemoVisor(ruta)
+    ventana.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
