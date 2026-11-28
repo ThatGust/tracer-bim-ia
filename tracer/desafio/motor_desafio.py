@@ -193,21 +193,27 @@ class MotorDesafio:
         return salida
 
     def variacion_por_cambio(self, base: dict | None = None, final: dict | None = None) -> dict:
-        """Efecto AISLADO de cada cambio (V01 + solo ese cambio − V01), su detalle por partida, y la
-        interacción (total − Σ aislados; p. ej. columnas más anchas × losa más gruesa)."""
+        """Variación separada por cambio, con la misma convención que efectos() (SUPUESTOS.md):
+        - cambios de CANTIDAD (geometría, material, puntos): efecto aislado sobre la base, a precios base;
+        - cambios de PRECIO (R6 acero): (p₂ − p₁) × q₂, es decir, sobre las cantidades finales;
+        - interacción = total − Σ (lo que no es atribuible a un solo cambio; p. ej. columnas × losas)."""
         base, final = dict(base or V01), dict(final or V02)
         cd = lambda est: self.armar(0, est).costo_directo  # noqa: E731
-        pb = {p.item: p.parcial for p in self.armar(0, base).partidas}
+        parciales = lambda est: {p.item: p.parcial for p in self.armar(0, est).partidas}  # noqa: E731
         cd_base, cd_final = cd(base), cd(final)
         por_cambio = {}
         for r in CAMBIOS:
             if base.get(r) == final.get(r):
                 continue
-            est = {**base, r: final[r]}
-            partidas = {p.item: p.parcial - pb[p.item] for p in self.armar(0, est).partidas if p.parcial != pb[p.item]}
-            por_cambio[r] = {"nombre": CAMBIOS[r]["nombre"],
+            if CAMBIOS[r]["campos"]:          # cambio de cantidad: base + solo este cambio
+                antes, despues = base, {**base, r: final[r]}
+            else:                             # cambio de precio: final con y sin este precio
+                antes, despues = {**final, r: base[r]}, final
+            pa, pd = parciales(antes), parciales(despues)
+            partidas = {k: pd[k] - pa[k] for k in pd if pd[k] != pa[k]}
+            por_cambio[r] = {"nombre": CAMBIOS[r]["nombre"], "tipo": "cantidad" if CAMBIOS[r]["campos"] else "precio",
                              "de": CAMBIOS[r]["descripciones"][base[r]], "a": CAMBIOS[r]["descripciones"][final[r]],
-                             "variacion_cd": cd(est) - cd_base, "partidas": partidas}
+                             "variacion_cd": cd(despues) - cd(antes), "partidas": partidas}
         aislados = sum((c["variacion_cd"] for c in por_cambio.values()), Decimal(0))
         return {"cd_base": cd_base, "cd_final": cd_final, "variacion_cd": cd_final - cd_base,
                 "cambios": por_cambio, "interaccion": cd_final - cd_base - aislados,
