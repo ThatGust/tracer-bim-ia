@@ -72,7 +72,7 @@ class VentanaPrincipal(QMainWindow):
         marca = etiqueta("Tracer", "marca")
         marca.setFont(QFont("Space Grotesk"))
         self.cabecera.addWidget(marca)
-        self.cabecera.addWidget(etiqueta("DATOS DE EJEMPLO", "ejemplo"))
+        self.cabecera.addWidget(etiqueta("DESAFÍO 3 · DATOS OFICIALES" if hasattr(self.motor, "registros") else "DATOS DE EJEMPLO", "ejemplo"))
         self.cabecera.addStretch()
         self.selector_version = QComboBox()
         self.selector_version.setMinimumWidth(210)
@@ -134,7 +134,12 @@ class VentanaPrincipal(QMainWindow):
         self.visor = None
         try:
             from tracer.visor.visor3d import Visor3D
-            self.visor = Visor3D(str(self.motor.ruta_ifc))
+            if hasattr(self.motor, "registros"):  # Desafío 3: sin IFC, cajas desde las coordenadas de los registros
+                from tracer.visor import mallas_desafio
+                estado = self.motor.versiones[-1].ranuras
+                self.visor = Visor3D.desde_mallas(mallas_desafio(self.motor.registros(estado)))
+            else:
+                self.visor = Visor3D(str(self.motor.ruta_ifc))
             self.arbol.itemActivated.connect(self._encuadrar_elemento)
             visor = self.visor
         except Exception as error:  # noqa: BLE001 — si el visor falla, el presupuesto y el plan B siguen funcionando
@@ -349,7 +354,11 @@ class VentanaPrincipal(QMainWindow):
             self.informe.actualizar(self.contrato, version, list(self.diferencias.values()))
         if self.visor is not None:
             estado = next(v.ranuras for v in self.motor.versiones if v.version == version)
-            self.visor.mostrar_estado(estado)
+            if hasattr(self.motor, "registros"):
+                from tracer.visor import mallas_desafio
+                self.visor.actualizar_mallas(mallas_desafio(self.motor.registros(estado)))
+            else:
+                self.visor.mostrar_estado(estado)
             # Integración: lo que difiere del contrato se ve en cian (AGENTS.md §5, "según lo construido")
             cambiados = sorted({g for d in self.diferencias.values() for g in d.guids})
             self.visor.resaltar(cambiados, "obra" if cambiados else "limpiar")
