@@ -499,6 +499,85 @@ def _cerramiento_nivel(nivel: int, altura: float = ALTURA_MURO_DEFECTO) -> pv.Po
     return _etiquetar_malla(malla, "IfcWall", f"Cerramiento y tabiqueria Nivel {nivel}", "Ladrillo")
 
 
+def _ventanas_fachada_ns(nivel: int) -> pv.PolyData | None:
+    """Ventanas arquitectónicas en fachadas Sur (A-06) y Norte por nivel (solo visualización)."""
+    z1 = (nivel - 1.0) * ALTURA_PISO_DEFECTO + ALFEIZAR_DEFECTO
+    z2 = z1 + 1.25
+    esp = ESPESOR_VENTANA_DEFECTO
+    ancho = 1.55
+    bloques: list[pv.PolyData] = []
+
+    # Fachada sur (y = 0.25): 4 ventanas (Dorm. 1/2 de D01 y D02) + ventana central en pisos 2–4.
+    xs_sur = [1.62, 4.40, 10.60, 13.38] + ([7.50] if nivel >= 2 else [])
+    for cx in xs_sur:
+        b = _caja(cx - ancho / 2.0, cx + ancho / 2.0, 0.25 - esp / 2.0, 0.25 + esp / 2.0, z1, z2, "IfcWindow", "")
+        if b is not None:
+            bloques.append(b)
+
+    # Fachada norte (y = 23.75): 5 ventanas simétricas en todos los pisos.
+    for cx in (1.62, 4.40, 7.50, 10.60, 13.38):
+        b = _caja(cx - ancho / 2.0, cx + ancho / 2.0, 23.75 - esp / 2.0, 23.75 + esp / 2.0, z1, z2, "IfcWindow", "")
+        if b is not None:
+            bloques.append(b)
+
+    if not bloques:
+        return None
+    malla = bloques[0] if len(bloques) == 1 else pv.merge(bloques)
+    return _etiquetar_malla(malla, "IfcWindow", f"Ventanas fachada Sur/Norte Nivel {nivel}", "Aluminio y vidrio")
+
+
+def _acceso_sur() -> pv.PolyData | None:
+    """Portada vidriada del acceso principal sur en el primer piso (A-06 | Elevación sur)."""
+    # Marco de ingreso centrado en el pasadizo (x = 6.50..8.50, y = 0.25, z = 0..2.30).
+    hoja = _caja(6.55, 8.45, 0.16, 0.34, 0.02, 2.30, "IfcWindow", "Acceso Sur")
+    alero = _caja(5.85, 9.15, -0.55, 0.35, 2.35, 2.55, "IfcWindow", "Alero Acceso Sur")
+    bloques = [b for b in (hoja, alero) if b is not None]
+    if not bloques:
+        return None
+    malla = bloques[0] if len(bloques) == 1 else pv.merge(bloques)
+    return _etiquetar_malla(malla, "IfcWindow", "Acceso principal Sur", "Aluminio y vidrio")
+
+
+def _remate_azotea(nivel_tope: int) -> pv.PolyData | None:
+    """Parapeto perimetral (h = 0.90 m) y remate del núcleo de escalera/ascensor en azotea (A-04)."""
+    z0 = nivel_tope * ALTURA_PISO_DEFECTO
+    z_pretil = z0 + 0.90
+    z_nucleo = z0 + 2.25
+    e = ESPESOR_MURO_DEFECTO
+    bloques: list[pv.PolyData] = []
+
+    # Pretil perimetral completo (15 × 24 m).
+    for x1, y1, x2, y2 in (
+        (0.08, 0.08, 14.92, 0.08),
+        (0.08, 23.92, 14.92, 23.92),
+        (0.08, 0.08, 0.08, 23.92),
+        (14.92, 0.08, 14.92, 23.92),
+    ):
+        b = _caja_segmento_xy(x1, y1, x2, y2, e, z0, z_pretil, "IfcWall", "Pretil azotea")
+        if b is not None:
+            bloques.append(b)
+
+    # Remate arquitectónico (caja de escalera + cuarto de ascensor) rodeando los huecos oficiales.
+    for hx0, hx1, hy0, hy1 in HUECOS_LOSA_DEFECTO:
+        for x1, y1, x2, y2 in (
+            (hx0, hy0, hx1, hy0),
+            (hx0, hy1, hx1, hy1),
+            (hx0, hy0, hx0, hy1),
+            (hx1, hy0, hx1, hy1),
+        ):
+            b = _caja_segmento_xy(x1, y1, x2, y2, e, z0, z_nucleo, "IfcWall", "Nucleo azotea")
+            if b is not None:
+                bloques.append(b)
+        tapa = _caja(hx0 - e / 2.0, hx1 + e / 2.0, hy0 - e / 2.0, hy1 + e / 2.0, z_nucleo, z_nucleo + 0.15, "IfcWall", "")
+        if tapa is not None:
+            bloques.append(tapa)
+
+    if not bloques:
+        return None
+    malla = bloques[0] if len(bloques) == 1 else pv.merge(bloques)
+    return _etiquetar_malla(malla, "IfcWall", "Parapeto y remate de azotea", "Ladrillo")
+
+
 def mallas_desafio(
     elementos: Iterable[Mapping[str, Any]],
     *,
@@ -595,11 +674,22 @@ def mallas_desafio(
             if malla is not None:
                 mallas[guid_str] = malla
 
-    if incluir_esquematicos:
+    if incluir_esquematicos and niveles_esquematicos:
         for nivel in sorted(niveles_esquematicos):
             cerr = _cerramiento_nivel(nivel)
             if cerr is not None:
                 mallas[f"__cerramiento_N{nivel}"] = cerr
+            vent_ns = _ventanas_fachada_ns(nivel)
+            if vent_ns is not None:
+                mallas[f"__fachada_ventanas_N{nivel}"] = vent_ns
+        if 1 in niveles_esquematicos:
+            acc = _acceso_sur()
+            if acc is not None:
+                mallas["__acceso_sur"] = acc
+        if len(niveles_esquematicos) >= 2:
+            az = _remate_azotea(max(niveles_esquematicos))
+            if az is not None:
+                mallas["__azotea_remate"] = az
 
     for reg in puertas_pendientes:
         if not incluir_esquematicos:

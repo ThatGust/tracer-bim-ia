@@ -354,8 +354,10 @@ def test_mallas_desafio_con_json_oficial_si_existe():
     datos = json.loads(ruta.read_text(encoding="utf-8"))
     v01 = datos["versiones"]["V01"]
     mallas = mallas_desafio(v01)
-    # 80 col + 52 vx + 64 vy + 4 losas + 32 muros + 16 ventanas + 16 puertas + 32 pisos + 4 cerramientos = 300.
-    assert len(mallas) == 300
+    # 80 col + 52 vx + 64 vy + 4 losas + 32 muros + 16 ventanas + 16 puertas + 32 pisos
+    # + 4 cerramientos + 4 fachadas N/S + 1 acceso sur + 1 remate azotea = 306.
+    assert len(mallas) == 306
+    assert "__acceso_sur" in mallas and "__azotea_remate" in mallas
     assert "C-N1-A1" in mallas and "N1-D01-W01" in mallas and "N1-D01-P01" in mallas and "L-N4" in mallas
     estricto = mallas_desafio(v01, incluir_esquematicos=False)
     assert len(estricto) == 200

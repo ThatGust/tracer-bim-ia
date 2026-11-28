@@ -63,8 +63,9 @@ CLASES_FASE_GRIS: frozenset[str] = frozenset(
 )
 CLASES_FASE_ROJO: frozenset[str] = frozenset({"IfcWall", "IfcWallStandardCase"})
 CLASES_FASE_BLANCO: frozenset[str] = frozenset({"IfcCovering", "IfcWindow", "IfcDoor", "IfcRailing"})
-COLOR_MURO_ACABADO_BLANCO = "#F2EFE9"
-COLOR_PORCELANATO_BLANCO = "#FAF8F5"
+COLOR_MURO_ACABADO_BLANCO = "#F8F7F4"
+COLOR_PORCELANATO_BLANCO = "#FFFFFF"
+AMBIENTE_BLANCO = 0.50
 ETIQUETA_FASE: dict[str, str] = {
     "completo": "Fases: Completo (Gris · Rojo · Blanco)",
     "gris": "Fase: GRIS · Estructura (concreto)",
@@ -459,7 +460,8 @@ class Visor3D(QWidget):
     def _total_niveles(self) -> int:
         if not self._mallas:
             return 1
-        z_max = max(m.bounds[5] for m in self._mallas.values())
+        principales = [m.bounds[5] for g, m in self._mallas.items() if not g.startswith("__")]
+        z_max = max(principales) if principales else max(m.bounds[5] for m in self._mallas.values())
         return max(1, int(round(z_max / 3.0)))
 
     def _visibilidad_por_fase(self, guid: str) -> bool:
@@ -490,7 +492,9 @@ class Visor3D(QWidget):
             clase = meta.clase if meta is not None else ""
             color_base, opacidad = self._estilo_base[guid]
             if self._fase_actual == "blanco" and clase in CLASES_FASE_ROJO:
-                self._aplicar_estilo_actor(guid, COLOR_MURO_ACABADO_BLANCO, opacidad, AMBIENTE_BASE)
+                self._aplicar_estilo_actor(guid, COLOR_MURO_ACABADO_BLANCO, opacidad, AMBIENTE_BLANCO)
+            elif self._fase_actual == "blanco" and clase == "IfcCovering":
+                self._aplicar_estilo_actor(guid, color_base, opacidad, AMBIENTE_BLANCO)
             else:
                 self._aplicar_estilo_actor(guid, color_base, opacidad, AMBIENTE_BASE)
 
@@ -597,14 +601,47 @@ class Visor3D(QWidget):
             pass
         return 0.65
 
-    def zoom_inteligente(self, pasos: float) -> None:
-        """Zoom proporcional controlado: acerca suavemente al foco y al estar cerca (<3 m) entra al interior."""
+    def _punto_bajo_cursor(self, x_vtk: float, y_vtk: float) -> np.ndarray | None:
+        """Devuelve el punto 3D de la escena bajo el puntero del ratón, o None si apunta al fondo."""
+        try:
+            from vtkmodules.vtkRenderingCore import vtkCellPicker
+
+            picker = vtkCellPicker()
+            picker.SetTolerance(0.005)
+            if picker.Pick(float(x_vtk), float(y_vtk), 0.0, self._plotter.renderer):
+                if picker.GetCellId() >= 0:
+                    p = np.array(picker.GetPickPosition(), dtype=np.float64)
+                    if np.all(np.isfinite(p)):
+                        return p
+        except Exception:
+            pass
+        return None
+
+    def zoom_inteligente(
+        self,
+        pasos: float,
+        punto_pantalla: tuple[float, float] | None = None,
+    ) -> None:
+        """Zoom proporcional controlado hacia el cursor (re-centra suavemente el eje de giro).
+
+        Al acercarse (< 3 m) pasa automáticamente a avance fino hacia el interior.
+        """
         if self._cerrado or not pasos:
             return
         try:
             camara = self._plotter.camera
             pos = np.array(camara.position, dtype=np.float64)
             foco = np.array(camara.focal_point, dtype=np.float64)
+
+            # Al hacer zoom in sobre una zona del modelo, desplaza suavemente el foco hacia el punto bajo el cursor.
+            if pasos > 0 and punto_pantalla is not None:
+                objetivo = self._punto_bajo_cursor(punto_pantalla[0], punto_pantalla[1])
+                if objetivo is not None:
+                    mezcla = min(0.45, 0.28 * abs(pasos))
+                    despl_foco = (objetivo - foco) * mezcla
+                    foco = foco + despl_foco
+                    pos = pos + despl_foco * 0.35
+
             vec = foco - pos
             dist = float(np.linalg.norm(vec))
             if dist <= 1e-9:
@@ -616,6 +653,7 @@ class Visor3D(QWidget):
                 if dist > 3.0:
                     nueva_dist = max(2.5, dist * (0.86 ** pasos))
                     camara.position = tuple((foco - frente * nueva_dist).tolist())
+                    camara.focal_point = tuple(foco.tolist())
                 else:
                     avance = 0.55 * pasos
                     camara.position = tuple((pos + frente * avance).tolist())
@@ -623,6 +661,7 @@ class Visor3D(QWidget):
             else:
                 nueva_dist = min(220.0, max(dist + 0.55, dist * ((1.0 / 0.86) ** (-pasos))))
                 camara.position = tuple((foco - frente * nueva_dist).tolist())
+                camara.focal_point = tuple(foco.tolist())
 
             camara.up = (0.0, 0.0, 1.0)
             self._ajustar_clipping()
@@ -703,7 +742,15 @@ class Visor3D(QWidget):
             elif tipo == QEvent.Type.Wheel:
                 delta_y = evento.angleDelta().y()
                 if delta_y:
-                    self.zoom_inteligente(delta_y / 120.0)
+                    punto_pantalla = None
+                    try:
+                        p = evento.position()
+                        dpr = float(self._plotter.interactor.devicePixelRatioF())
+                        alto = float(self._plotter.interactor.height())
+                        punto_pantalla = (float(p.x()) * dpr, (alto - float(p.y())) * dpr)
+                    except Exception:
+                        punto_pantalla = None
+                    self.zoom_inteligente(delta_y / 120.0, punto_pantalla=punto_pantalla)
                     evento.accept()
                     return True
             elif tipo == QEvent.Type.KeyPress and self._procesar_tecla_navegacion(evento):
@@ -779,9 +826,13 @@ class Visor3D(QWidget):
             return
         color, opacidad = self._estilo_base[guid]
         meta = self._metadatos.get(guid)
+        ambiente = AMBIENTE_BASE
         if self._fase_actual == "blanco" and meta is not None and meta.clase in CLASES_FASE_ROJO:
             color = COLOR_MURO_ACABADO_BLANCO
-        self._aplicar_estilo_actor(guid, color, opacidad, AMBIENTE_BASE)
+            ambiente = AMBIENTE_BLANCO
+        elif self._fase_actual == "blanco" and meta is not None and meta.clase == "IfcCovering":
+            ambiente = AMBIENTE_BLANCO
+        self._aplicar_estilo_actor(guid, color, opacidad, ambiente)
         self._resaltados.pop(guid, None)
 
     def mostrar_estado(self, ranuras: dict[str, str]) -> None:
