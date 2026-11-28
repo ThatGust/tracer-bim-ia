@@ -122,15 +122,14 @@ class VentanaPrincipal(QMainWindow):
         self.visor = None
         try:
             from tracer.visor.visor3d import Visor3D
-        except ModuleNotFoundError as error:
-            if error.name != "tracer.visor.visor3d":
-                raise
-            visor = etiqueta("Visor 3D (pendiente)", "visor")
-            visor.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        else:
             self.visor = Visor3D(str(self.motor.ruta_ifc))
             self.arbol.itemActivated.connect(self._encuadrar_elemento)
             visor = self.visor
+        except Exception as error:  # noqa: BLE001 — si el visor falla, el presupuesto y el plan B siguen funcionando
+            self.visor = None
+            print(f"[tracer] visor 3D no disponible: {error!r}")
+            visor = etiqueta(f"Visor 3D no disponible ({type(error).__name__})", "visor")
+            visor.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.vistas = QStackedWidget()
         self.vistas.setMinimumHeight(140)
         self.vistas.addWidget(visor)
@@ -161,13 +160,13 @@ class VentanaPrincipal(QMainWindow):
         self.panel_camara = None
         try:
             from tracer.captura.camara import Captura
-        except ModuleNotFoundError as error:
-            if error.name != "tracer.captura.camara":
-                raise
+            captura = Captura(self.motor)
+        except Exception as error:  # noqa: BLE001 — sin cámara, el plan B sigue disponible
+            print(f"[tracer] captura no disponible: {error!r}")
             self.boton_camara.setEnabled(False)
-            self.boton_camara.setToolTip("Módulo de captura pendiente")
+            self.boton_camara.setToolTip("Cámara no disponible: usa el plan B")
             return
-        self.panel_camara = PanelCamara(Captura(self.motor))
+        self.panel_camara = PanelCamara(captura)
         self.vistas.addWidget(self.panel_camara)
 
     def _alternar_camara(self, activa):
