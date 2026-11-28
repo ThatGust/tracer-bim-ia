@@ -9,9 +9,10 @@ import numpy as np
 import pytest
 
 from tracer.captura import deteccion, overlay
-from tracer.captura.camara import Captura
+from tracer.captura.camara import Captura, etiqueta_de_version
 from tracer.captura.estabilizador import Estabilizador
 from tracer.captura.generar_marcadores import generar, lado_px
+from tracer.contratos import EventoRanuras
 from tracer.core.motor import Motor
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "data" / "ranuras.json").read_text(encoding="utf-8"))
@@ -134,11 +135,19 @@ def test_captura_crea_version_con_motor(motor):
     assert versiones[:9] == [None] * 9
     v = versiones[9]
     assert v.version == 4 and v.fuente == "camara"
-    assert v.ranuras == {"R1": "ancha", "R2": "ceramico"} and v.piezas == {"R1": 13, "R2": 15}
+    assert v.ranuras == {"R1": "ancha", "R2": "ceramico"} and v.piezas == {"R1": 13}  # solo lo que cambió
     assert avisos == [v]
     assert sum(d.variacion for d in motor.comparar(3, 4)) == Decimal("531.36")
     assert cap.procesar(maqueta(R1=13, R2=15)) is None
     assert cap.ultimo_cuadro().shape == (720, 960, 3)
+
+
+def test_camara_no_revierte_cambio_del_plan_b(motor):
+    cap = Captura(motor, n=10)  # la cámara cree R2 = cerámico (v3)
+    motor.aplicar_ranuras(EventoRanuras({"R2": "vinilico"}, {"R2": 14}, "manual"))  # v4 desde la UI
+    for _ in range(10):
+        v = cap.procesar(maqueta(R1=13))  # la cámara confirma R1 y no ve R2
+    assert v.version == 5 and v.ranuras == {"R1": "ancha", "R2": "vinilico"} and v.piezas == {"R1": 13}
 
 
 def test_captura_usa_ultima_base_si_tapan_una_esquina(motor):
@@ -174,9 +183,10 @@ def test_captura_hilo_propio(motor):
         limite = time.monotonic() + 20
         while cap.ultima_version is None and time.monotonic() < limite:
             time.sleep(0.02)
-        cap.mostrar_etiqueta("R1", "▲ +S/ 748.80 · V-2", overlay.ROJO)
         time.sleep(0.1)
         assert cap.ultimo_cuadro() is not None
+        # AR automática: v3 -> v4 cambia R1 (+531.36) y R2 cerámico -> vinílico (-672.00)
+        assert cap.etiquetas_activas() == {"R1": "▼ -S/ 140.64 · Ventana V-2 ancha, Piso vinilico"}
     finally:
         cap.detener()
     assert not cap.activa
@@ -194,6 +204,59 @@ def test_captura_sin_camara_no_se_cae(motor):
     assert cap.activa and not cap.conectada and cap.error
     cap.detener()
     assert not cap.activa
+
+
+# --- AR nivel 1 automática ---
+def hay_color(img, color, x0, y0, x1, y1) -> bool:
+    return bool((img[y0:y1, x0:x1] == np.array(color, np.uint8)).all(axis=2).any())
+
+
+def test_etiqueta_automatica_sobre_la_pieza(motor):
+    cap = Captura(motor, n=10)
+    for _ in range(10):
+        v = cap.procesar(maqueta(R1=13, R2=15))
+    assert v.version == 4
+    assert cap.etiquetas_activas() == {"R1": "▲ +S/ 531.36 · Ventana V-2 ancha"}
+    img = cap.procesar(maqueta(R1=13, R2=15)) or cap.ultimo_cuadro()
+    # Globo rojo (#B42318) encima del marcador de R1 (centro 300,300), nada en la esquina libre.
+    assert hay_color(img, overlay.SUBE, 150, 150, 460, 300)
+    assert not hay_color(img, overlay.SUBE, 0, 100, 140, 200)
+
+
+def test_etiqueta_plan_b_y_pieza_no_vista(motor):
+    cap = Captura(motor, n=10)
+    motor.aplicar_ranuras(EventoRanuras({"R1": "ancha"}, {"R1": 13}, "manual"))
+    assert cap.etiquetas_activas() == {"R1": "▲ +S/ 531.36 · Ventana V-2 ancha"}
+    cap.procesar(maqueta())  # la pieza de R1 no se ve: etiqueta arriba a la izquierda, bajo el panel
+    img = cap.ultimo_cuadro()
+    assert hay_color(img, overlay.SUBE, 0, 80, 450, 150)
+    assert not hay_color(img, overlay.SUBE, 150, 150, 460, 300)
+    motor.aplicar_ranuras(EventoRanuras({"R1": "normal"}, {"R1": 12}, "manual"))
+    assert cap.etiquetas_activas() == {"R1": "▼ -S/ 531.36 · Ventana V-2 normal"}
+    cap.procesar(maqueta())
+    assert hay_color(cap.ultimo_cuadro(), overlay.BAJA, 0, 80, 450, 150)
+
+
+def test_etiqueta_vence(motor):
+    cap = Captura(motor)
+    cap.mostrar_etiqueta("R1", "hola", segundos=0.05)
+    assert cap.etiquetas_activas() == {"R1": "hola"}
+    time.sleep(0.1)
+    assert cap.etiquetas_activas() == {}
+
+
+def test_etiqueta_de_version_montos_del_motor(motor):
+    v = motor.aplicar_ranuras(EventoRanuras({"R2": "vinilico"}, {"R2": 14}, "manual"))
+    texto, color, cambiadas = etiqueta_de_version(motor, v, motor.ranuras)
+    assert texto == "▼ -S/ 672.00 · Piso vinilico" and color == overlay.BAJA and cambiadas == ["R2"]
+    assert etiqueta_de_version(motor, motor.versiones[0], motor.ranuras) is None  # primera versión
+
+
+def test_oyente_que_falla_no_rompe_al_motor(motor, monkeypatch):
+    cap = Captura(motor)
+    monkeypatch.setattr(motor, "comparar", lambda a, b: 1 / 0)
+    v = motor.aplicar_ranuras(EventoRanuras({"R1": "ancha"}, {"R1": 13}, "manual"))
+    assert v.version == 4 and cap.etiquetas_activas() == {}
 
 
 # --- overlay y marcadores imprimibles ---

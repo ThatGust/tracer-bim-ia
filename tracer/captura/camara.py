@@ -3,11 +3,15 @@
     cap = Captura(motor, indice_camara=0)    # 0, 1… o URL de cámara IP (celular)
     cap.iniciar()                            # hilo propio
     img = cap.ultimo_cuadro()                # BGR con overlay, para que la UI lo muestre
-    cap.mostrar_etiqueta("R1", "▲ +S/ 531.36 · V-2")   # AR nivel 1 (el texto lo da la UI)
     cap.detener()
 
 Única salida hacia el núcleo: motor.aplicar_ranuras(EventoRanuras(ranuras, piezas, "camara")).
 Sin Qt: `motor.suscribir` avisa desde ESTE hilo; en Qt reenvía con una señal.
+
+AR nivel 1 automática: Captura se suscribe al motor y, con cada versión nueva (de la cámara o
+del plan B), dibuja en ultimo_cuadro() la variación neta que da motor.comparar (p. ej.
+"▲ +S/ 531.36 · Ventana V-2 ancha") sobre el marcador de la pieza que cambió durante ~8 s;
+si esa pieza no se ve, la etiqueta va arriba a la izquierda. Los montos salen SOLO del motor.
 
 Prueba manual: python -m tracer.captura.camara [--camara 1]
 """
@@ -18,6 +22,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from decimal import Decimal
 
 import cv2
 import numpy as np
@@ -27,6 +32,37 @@ from tracer.captura.estabilizador import Estabilizador
 from tracer.contratos import EventoRanuras, Version
 
 log = logging.getLogger(__name__)
+SEGUNDOS_ETIQUETA = 8.0
+
+
+def nombre_corto(cfg_ranuras: dict, ranura: str) -> str:
+    """"Ventana V-2 (sala)" -> "Ventana V-2"; nombres largos se quedan en la primera palabra."""
+    nombre = cfg_ranuras["ranuras"].get(ranura, {}).get("nombre", ranura).split("(")[0].strip()
+    return nombre if len(nombre) <= 16 else nombre.split()[0]
+
+
+def etiqueta_de_version(motor, version: Version, cfg_ranuras: dict) -> tuple[str, tuple, list[str]] | None:
+    """(texto, color BGR, ranuras que cambiaron) para la etiqueta AR de una versión nueva.
+
+    El monto es la suma de variaciones de motor.comparar(anterior, nueva): no se calcula nada aquí.
+    None si es la primera versión o ninguna ranura cambió.
+    """
+    previas = [v for v in motor.versiones if v.version < version.version]
+    if not previas:
+        return None
+    anterior = previas[-1]
+    cambiadas = [r for r, var in version.ranuras.items() if anterior.ranuras.get(r) != var]
+    if not cambiadas:
+        return None
+    neto = sum((d.variacion for d in motor.comparar(anterior.version, version.version)), Decimal("0"))
+    if neto > 0:
+        inicio, color = f"▲ +S/ {neto:,.2f}", overlay.SUBE
+    elif neto < 0:
+        inicio, color = f"▼ -S/ {-neto:,.2f}", overlay.BAJA
+    else:
+        inicio, color = "S/ 0.00", overlay.GRIS
+    piezas = ", ".join(f"{nombre_corto(cfg_ranuras, r)} {version.ranuras[r]}" for r in cambiadas)
+    return f"{inicio} · {piezas}", color, cambiadas
 
 
 def abrir_camara(fuente: int | str, ancho: int = 1280, alto: int = 720):
@@ -63,12 +99,13 @@ class Captura:
         self._hilo: threading.Thread | None = None
         self._cuadro: np.ndarray | None = None
         self._homografia: np.ndarray | None = None   # última base buena (si una mano tapa una esquina)
-        self._centros: dict[str, tuple[int, int]] = {}  # ranura -> último centro visto (para la etiqueta)
+        self._centros: dict[str, tuple[int, int]] = {}  # ranura -> centro en el ÚLTIMO cuadro (para la etiqueta)
         self._etiquetas: dict[str, tuple[str, tuple, float]] = {}  # ranura -> (texto, color, vence)
         self.conectada = False
         self.fps = 0.0
         self.error: str | None = None
         self.ultima_version: Version | None = None
+        motor.suscribir(self._al_crear_version)
 
     # --- ciclo de vida ---
     def iniciar(self) -> "Captura":
@@ -95,10 +132,28 @@ class Captura:
         with self._candado:
             return None if self._cuadro is None else self._cuadro.copy()
 
-    def mostrar_etiqueta(self, ranura: str, texto: str, color=overlay.VERDE, segundos: float = 8.0) -> None:
-        """Etiqueta AR sobre el marcador de `ranura` durante `segundos` (texto lo da la UI/motor)."""
+    def mostrar_etiqueta(self, ranura: str, texto: str, color=overlay.VERDE,
+                         segundos: float = SEGUNDOS_ETIQUETA) -> None:
+        """Etiqueta AR sobre el marcador de `ranura` durante `segundos` (se llama sola con cada versión nueva)."""
         with self._candado:
             self._etiquetas[ranura] = (texto, color, time.monotonic() + segundos)
+
+    def etiquetas_activas(self) -> dict[str, str]:
+        """{ranura: texto} de las etiquetas AR vigentes."""
+        ahora = time.monotonic()
+        with self._candado:
+            return {r: t for r, (t, _, vence) in self._etiquetas.items() if vence > ahora}
+
+    def _al_crear_version(self, version: Version) -> None:
+        """Oyente de motor.suscribir (puede llegar desde cualquier hilo). Nunca lanza: no debe romper al motor."""
+        try:
+            etiqueta = etiqueta_de_version(self.motor, version, self.cfg)
+        except Exception:
+            log.exception("No se pudo armar la etiqueta AR de la versión %s", version.version)
+            return
+        if etiqueta is not None:
+            texto, color, cambiadas = etiqueta
+            self.mostrar_etiqueta(cambiadas[0], texto, color)
 
     def estado(self) -> dict:
         """Resumen para mostrar: ranuras confirmadas, cambios en espera, cámara y errores."""
@@ -113,12 +168,16 @@ class Captura:
         if nueva is not None:
             self._homografia = nueva
         detectado = deteccion.piezas_de(marcadores, self.cfg, self._homografia)
-        for ranura, (_, marcador) in detectado.items():
-            self._centros[ranura] = deteccion.centro(marcadores[marcador])
+        self._centros = {r: deteccion.centro(marcadores[m]) for r, (_, m) in detectado.items()}
 
         version = None
+        antes = self.estabilizador.ranuras
         if self.estabilizador.actualizar(detectado):
-            evento = EventoRanuras(self.estabilizador.ranuras, self.estabilizador.piezas, "camara")
+            # Solo las ranuras que la cámara acaba de confirmar: el motor conserva el resto, así un
+            # cambio hecho con el plan B en otra ranura no se revierte por accidente.
+            ranuras = {r: v for r, v in self.estabilizador.ranuras.items() if antes.get(r) != v}
+            piezas = {r: m for r, m in self.estabilizador.piezas.items() if r in ranuras}
+            evento = EventoRanuras(ranuras, piezas, "camara")
             try:
                 version = self.motor.aplicar_ranuras(evento)
                 self.error = None
@@ -155,15 +214,19 @@ class Captura:
             lineas.append(linea)
         if self.error:
             lineas.append(f"ERROR {self.error}"[:90])
-        overlay.dibujar_panel(lienzo, lineas)
+        abajo = overlay.dibujar_panel(lienzo, lineas)
 
         ahora = time.monotonic()
         with self._candado:
             self._etiquetas = {r: e for r, e in self._etiquetas.items() if e[2] > ahora}
             etiquetas = dict(self._etiquetas)
-        for ranura, (texto, color, _) in etiquetas.items():
+        y_fija = abajo + 12
+        for ranura, (texto, color, _) in sorted(etiquetas.items()):
             if ranura in self._centros:
                 overlay.dibujar_etiqueta(lienzo, self._centros[ranura], texto, color)
+            else:  # la pieza no se ve: arriba a la izquierda, bajo el panel
+                overlay.dibujar_etiqueta_fija(lienzo, (8, y_fija), texto, color)
+                y_fija += 48
         return lienzo
 
     def _bucle(self) -> None:
@@ -205,13 +268,6 @@ class Captura:
         self.conectada = False
 
 
-def texto_variacion(motor, version: Version) -> tuple[str, tuple]:
-    """Texto y color de la etiqueta AR para una versión nueva (lo usaría la UI; aquí para la prueba manual)."""
-    neto = sum((d.variacion for d in motor.comparar(version.version - 1, version.version)), start=0)
-    flecha, color = ("▲", overlay.ROJO) if neto > 0 else ("▼", overlay.VERDE)
-    return f"{flecha} {'+' if neto > 0 else ''}S/ {neto:,.2f}", color
-
-
 def main() -> None:
     import argparse
     import tempfile
@@ -235,12 +291,9 @@ def main() -> None:
     cap = Captura(motor, args.camara, n=args.n)
 
     def al_crear(v: Version) -> None:
-        texto, color = texto_variacion(motor, v)
-        print(f"Versión {v.version} ({v.fuente}): {v.ranuras} piezas={v.piezas} · {texto}", flush=True)
-        anterior = motor.versiones[-2].ranuras if len(motor.versiones) > 1 else {}
-        for ranura, variante in v.ranuras.items():
-            if anterior.get(ranura) != variante:
-                cap.mostrar_etiqueta(ranura, f"{texto} · {ranura} {variante}", color)
+        etiqueta = etiqueta_de_version(motor, v, motor.ranuras)
+        print(f"Versión {v.version} ({v.fuente}): {v.ranuras} piezas={v.piezas} · "
+              f"{etiqueta[0] if etiqueta else ''}", flush=True)
 
     motor.suscribir(al_crear)
     print(f"Versiones en {versiones} · actual v{motor.versiones[-1].version}: {motor.versiones[-1].ranuras}")

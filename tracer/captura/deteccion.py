@@ -66,6 +66,12 @@ def centro(esquinas: np.ndarray) -> tuple[int, int]:
     return int(round(x)), int(round(y))
 
 
+def lado_px(esquinas: np.ndarray) -> float:
+    """Lado promedio del marcador en píxeles (si es muy chico, la cámara está lejos o con poca resolución)."""
+    e = np.asarray(esquinas, dtype=np.float32).reshape(4, 2)
+    return float(np.linalg.norm(e - np.roll(e, -1, axis=0), axis=1).mean())
+
+
 def homografia_base(marcadores: dict[int, np.ndarray], ids_esquinas=ESQUINAS_POR_DEFECTO) -> np.ndarray | None:
     """Homografía imagen → base normalizada [0,1]². None si no se ven las cuatro esquinas."""
     if not all(i in marcadores for i in ids_esquinas):
