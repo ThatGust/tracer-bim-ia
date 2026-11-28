@@ -7,3 +7,4 @@ numpy>=1.26
 python-dotenv>=1.0
 anthropic>=0.40
 pytest>=8
+openpyxl>=3.1
