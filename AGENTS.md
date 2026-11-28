@@ -22,6 +22,7 @@ Tracer: app de escritorio (Python + PySide6) que lee un IFC, metra, presupuesta 
 | `codex/…` | Codex de Álvaro | `tracer/ui/`, `tests/test_ui*` |
 | `captura/…` | Claude de Miguel | `tracer/captura/`, `tests/test_captura*`, `data/marcadores/` |
 | `visor/…` | Antigravity de Miguel | `tracer/visor/`, `tests/test_visor*` |
+| `escaneo/…` | Claude de Miguel (D-13) | `tracer/escaneo/`, `tests/test_escaneo*`, `data/escaneos/` |
 
 Encargo detallado de cada uno: `docs/encargos/`.
 

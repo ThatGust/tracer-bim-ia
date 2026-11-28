@@ -131,3 +131,24 @@ class EventoRanuras:
     ranuras: EstadoRanuras
     piezas: dict[str, int] = field(default_factory=dict)
     fuente: Fuente = "manual"
+
+
+@dataclass(frozen=True)
+class ElementoEscaneado:
+    """Resultado del escaneo para un elemento del IFC (D-13)."""
+    guid: str
+    cobertura: float              # 0–1: fracción de la superficie del elemento con puntos del escaneo cerca
+    desviacion_media: float | None  # metros (en escala de obra); None si no hay puntos
+    dentro_tolerancia: bool
+    presente: bool                # hay evidencia suficiente de que el elemento existe
+
+
+@dataclass(frozen=True)
+class ResultadoEscaneo:
+    """Comparación escaneo ↔ IFC. Los montos NO van aquí: se valorizan con Motor.aplicar_ranuras/comparar."""
+    elementos: tuple[ElementoEscaneado, ...]
+    cobertura_total: float        # 0–1: elementos activos del modelo con cobertura suficiente / total
+    tolerancia: float             # metros
+    ranuras_detectadas: EstadoRanuras  # variante que mejor coincide con el escaneo, p. ej. {"R1": "ancha"}
+    escala: float                 # factor aplicado al alinear (maqueta 1:50 → obra)
+    error_alineacion: float       # metros, RMS de los puntos de control

@@ -11,6 +11,7 @@ import sys
 PERMISOS = {
     "codex/": ("tracer/ui/", "tests/test_ui"),
     "captura/": ("tracer/captura/", "tests/test_captura", "data/marcadores/"),
+    "escaneo/": ("tracer/escaneo/", "tests/test_escaneo", "data/escaneos/"),
     "visor/": ("tracer/visor/", "tests/test_visor"),
 }
 
