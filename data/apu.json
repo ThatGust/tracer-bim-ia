@@ -1,0 +1,28 @@
+{
+  "_nota": "DATOS DE EJEMPLO. Jorge reemplaza precios y fuentes con un expediente técnico público. Precios en soles, sin IGV.",
+  "apu": [
+    {"item": "01.01.01", "descripcion": "Trazo, nivel y replanteo", "unidad": "m²", "precio_unitario": "3.50", "fuente": "[por confirmar]"},
+    {"item": "02.01.01", "descripcion": "Excavación de zanjas para cimientos", "unidad": "m³", "precio_unitario": "32.00", "fuente": "[por confirmar]"},
+    {"item": "03.01.01", "descripcion": "Concreto ciclópeo 1:10 + 30 % PG en cimientos", "unidad": "m³", "precio_unitario": "245.00", "fuente": "[por confirmar]"},
+    {"item": "04.01.01", "descripcion": "Losa aligerada h = 0.20 m", "unidad": "m²", "precio_unitario": "128.50", "fuente": "[por confirmar]"},
+    {"item": "05.01.01", "descripcion": "Muro de ladrillo KK de cabeza, mezcla 1:4", "unidad": "m²", "precio_unitario": "95.00", "fuente": "[por confirmar]"},
+    {"item": "06.01.01", "descripcion": "Tarrajeo de muros interiores e = 1.5 cm", "unidad": "m²", "precio_unitario": "28.00", "fuente": "[por confirmar]"},
+    {"item": "07.01.01", "descripcion": "Piso cerámico 45 × 45 cm", "unidad": "m²", "precio_unitario": "62.00", "fuente": "[por confirmar]"},
+    {"item": "07.02.01", "descripcion": "Piso vinílico", "unidad": "m²", "precio_unitario": "54.00", "fuente": "[por confirmar]"},
+    {"item": "08.01.01", "descripcion": "Ventana de aluminio con vidrio crudo 6 mm", "unidad": "m²", "precio_unitario": "520.00",
+     "fuente": "[expediente técnico público — lo define Jorge]",
+     "insumos": [
+       {"codigo": "47.01", "descripcion": "Operario", "unidad": "hh", "tipo": "mano_obra", "cantidad": "3.0000", "precio": "23.00", "fuente": "[tabla salarial — por confirmar]"},
+       {"codigo": "02.31", "descripcion": "Perfil de aluminio", "unidad": "m²", "tipo": "material", "cantidad": "1.0000", "precio": "310.00", "fuente": "[expediente técnico público — lo define Jorge]"},
+       {"codigo": "49.06", "descripcion": "Vidrio crudo 6 mm", "unidad": "m²", "tipo": "material", "cantidad": "1.0000", "precio": "95.00", "fuente": "[expediente técnico público — lo define Jorge]"},
+       {"codigo": "02.99", "descripcion": "Accesorios y sellador", "unidad": "glb", "tipo": "material", "cantidad": "1.0000", "precio": "45.00", "fuente": "[expediente técnico público — lo define Jorge]"},
+       {"codigo": "37.01", "descripcion": "Herramientas manuales", "unidad": "glb", "tipo": "equipo", "cantidad": "1.0000", "precio": "1.00", "fuente": "[expediente técnico público — lo define Jorge]"}
+     ]},
+    {"item": "08.02.01", "descripcion": "Puerta contraplacada 0.80 × 1.90 m", "unidad": "und", "precio_unitario": "340.00", "fuente": "[por confirmar]"}
+  ],
+  "manuales": [
+    {"item": "01.01.01", "metrado": "120.00", "nota": "Partida no modelada en el IFC"},
+    {"item": "02.01.01", "metrado": "38.40", "nota": "Partida no modelada en el IFC"},
+    {"item": "03.01.01", "metrado": "28.80", "nota": "Partida no modelada en el IFC"}
+  ]
+}

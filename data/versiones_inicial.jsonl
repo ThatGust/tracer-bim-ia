@@ -1,0 +1,3 @@
+{"version": 1, "ts": "2026-11-20T10:00:00-05:00", "piezas": {"R1": 12, "R2": 14}, "fuente": "modelo", "ranuras": {"R1": "normal", "R2": "vinilico"}, "nota": "Anteproyecto"}
+{"version": 2, "ts": "2026-11-22T16:30:00-05:00", "piezas": {"R1": 12, "R2": 15}, "fuente": "modelo", "ranuras": {"R1": "normal", "R2": "ceramico"}, "nota": "Piso de sala: vinílico a cerámico"}
+{"version": 3, "ts": "2026-11-24T09:00:00-05:00", "piezas": {"R1": 12, "R2": 15}, "fuente": "contrato", "ranuras": {"R1": "normal", "R2": "ceramico"}, "nota": "Contrato firmado"}

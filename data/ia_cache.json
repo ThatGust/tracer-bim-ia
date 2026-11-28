@@ -1,0 +1,7 @@
+{
+  "IfcWindow|Ventana V-2 ancha (sala)|Aluminio con vidrio crudo 6 mm": {"item": "08.01.01", "descripcion": "Ventana de aluminio con vidrio crudo 6 mm", "confianza": 91, "alternativas": [["08.01.01", 91]], "porque": "Clase, material y espesor de vidrio coinciden con la partida; sin plantilla previa para este tipo. [respuesta de ejemplo guardada]"},
+  "IfcWindow|Ventana V-2 (sala)|Aluminio con vidrio crudo 6 mm": {"item": "08.01.01", "descripcion": "Ventana de aluminio con vidrio crudo 6 mm", "confianza": 91, "alternativas": [], "porque": "Clase, material y espesor de vidrio coinciden con la partida. [respuesta de ejemplo guardada]"},
+  "IfcCovering|Piso (Cerámico 45 × 45)|Cerámico 45 × 45": {"item": "07.01.01", "descripcion": "Piso cerámico 45 × 45 cm", "confianza": 71, "alternativas": [["07.02.01", 22]], "porque": "El material dice cerámico; falta confirmar el formato de la baldosa. [respuesta de ejemplo guardada]"},
+  "IfcWall|Muro 10 cm|": {"item": null, "descripcion": "Sin propuesta confiable", "confianza": 54, "alternativas": [["05.01.01", 54]], "porque": "Solo el espesor sugiere tabique; sin material no hay certeza. [respuesta de ejemplo guardada]"},
+  "IfcBuildingElementProxy|Elemento genérico 07|": {"item": null, "descripcion": "Sin propuesta confiable", "confianza": 31, "alternativas": [], "porque": "Proxy sin clase real ni material. Corregir el modelo antes de asignar. [respuesta de ejemplo guardada]"}
+}

@@ -1,0 +1,9 @@
+ifcopenshell>=0.8
+PySide6>=6.7
+pyvista>=0.44
+pyvistaqt>=0.11
+opencv-contrib-python>=4.9
+numpy>=1.26
+python-dotenv>=1.0
+anthropic>=0.40
+pytest>=8

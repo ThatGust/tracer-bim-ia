@@ -1,0 +1,68 @@
+{
+  "_nota": "Plantillas de medición confirmadas. Cada una: qué elementos toma (clase + texto en el material) y qué regla aplica. Las reglas están en tracer/core/metrado.py. 'confirmada': false = propuesta por la IA, aún sin revisión humana (sale violeta ✦ o naranja ⚠ según 'confianza').",
+  "plantillas": [
+    {
+      "id": "muro_kk",
+      "clase": "IfcWall",
+      "material_contiene": "KK",
+      "item": "05.01.01",
+      "regla": "muro_area_neta",
+      "confirmada": true,
+      "confianza": 100
+    },
+    {
+      "id": "tarrajeo_kk",
+      "clase": "IfcWall",
+      "material_contiene": "KK",
+      "item": "06.01.01",
+      "regla": "tarrajeo_dos_caras",
+      "confirmada": true,
+      "confianza": 100
+    },
+    {
+      "id": "ventana_aluminio",
+      "clase": "IfcWindow",
+      "material_contiene": "Aluminio",
+      "item": "08.01.01",
+      "regla": "vano_area",
+      "confirmada": false,
+      "confianza": 91
+    },
+    {
+      "id": "puerta_contraplacada",
+      "clase": "IfcDoor",
+      "material_contiene": "contraplacada",
+      "item": "08.02.01",
+      "regla": "conteo",
+      "confirmada": true,
+      "confianza": 100
+    },
+    {
+      "id": "losa_aligerada",
+      "clase": "IfcSlab",
+      "material_contiene": "ladrillo de techo",
+      "item": "04.01.01",
+      "regla": "area_neta",
+      "confirmada": true,
+      "confianza": 100
+    },
+    {
+      "id": "piso_ceramico",
+      "clase": "IfcCovering",
+      "material_contiene": "Cerámico",
+      "item": "07.01.01",
+      "regla": "area_neta",
+      "confirmada": false,
+      "confianza": 71
+    },
+    {
+      "id": "piso_vinilico",
+      "clase": "IfcCovering",
+      "material_contiene": "vinílico",
+      "item": "07.02.01",
+      "regla": "area_neta",
+      "confirmada": true,
+      "confianza": 100
+    }
+  ]
+}

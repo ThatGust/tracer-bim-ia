@@ -1,0 +1,8 @@
+{
+  "_nota": "Tabla ranura → variante → marcador ArUco. Abraham la completa con los GlobalId de su IFC; en el IFC cada variante lleva el Pset Tracer_Variante (Ranura, Variante, Marcador). Marcadores de esquina: IDs 0–3 (4 cm). Piezas: IDs 10+ (2 cm). Diccionario ArUco: DICT_4X4_50.",
+  "esquinas": [0, 1, 2, 3],
+  "ranuras": {
+    "R1": {"nombre": "Ventana V-2 (sala)", "variantes": {"normal": 12, "ancha": 13}},
+    "R2": {"nombre": "Piso de sala y dormitorios", "variantes": {"vinilico": 14, "ceramico": 15}}
+  }
+}
