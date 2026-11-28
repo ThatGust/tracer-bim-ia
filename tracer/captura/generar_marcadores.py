@@ -1,7 +1,7 @@
 """Genera los marcadores ArUco imprimibles (300 dpi) en data/marcadores/.
 
 - Esquinas de la base (IDs de "esquinas" en ranuras.json, 0–3): 4 cm.
-- Piezas (IDs de las variantes en ranuras.json, 12–15): 2 cm.
+- Piezas (IDs de las variantes en ranuras.json, 10–19 en el Desafío 3): 2 cm.
 - Un PNG por marcador (con margen blanco y línea de corte) y una hoja A4 (PNG y, si hay
   Pillow, PDF) con una barra de 5 cm para comprobar la escala.
 
@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from tracer.captura.deteccion import diccionario, esquinas_de, indice_marcadores
+from tracer.captura.overlay import ascii_cv
 
 RAIZ = Path(__file__).resolve().parents[2]
 DPI = 300
@@ -61,7 +62,7 @@ def tarjeta(marcador: int, cm: float, etiqueta: str) -> np.ndarray:
     _punteada(img, 1, 1, ancho - 2, ancho - 2)
     escala = 1.4 if cm >= 3 else 1.0
     _texto(img, f"ID {marcador} - {lado / DPI * 2.54:.1f} cm", (8, ancho + mm_a_px(4)), escala, grosor=3)
-    _texto(img, etiqueta[:28], (8, ancho + mm_a_px(8)), escala * 0.8, (90, 90, 90), 2)
+    _texto(img, ascii_cv(etiqueta)[:24], (8, ancho + mm_a_px(8)), escala * 0.8 if cm >= 3 else 0.6, (90, 90, 90), 2)
     return img
 
 
@@ -69,7 +70,8 @@ def lista_marcadores(cfg: dict) -> list[tuple[int, str, str]]:
     """[(id, etiqueta, tipo)] con tipo "esquina" o "pieza"."""
     salida = [(i, NOMBRES_ESQUINA[k] if k < 4 else "esquina", "esquina") for k, i in enumerate(esquinas_de(cfg))]
     for marcador, (ranura, variante) in sorted(indice_marcadores(cfg).items()):
-        salida.append((marcador, f"{ranura} {variante}", "pieza"))
+        desc = cfg["ranuras"][ranura].get("descripciones", {}).get(variante, "")
+        salida.append((marcador, f"{ranura} {variante} {desc}".strip(), "pieza"))
     return salida
 
 

@@ -3,7 +3,7 @@
     python -m tracer.captura.diagnostico                       # webcam 0
     python -m tracer.captura.diagnostico --camara 1            # otra cámara (DroidCam USB suele ser 1 o 2)
     python -m tracer.captura.diagnostico --camara http://192.168.43.1:8080/video
-    python -m tracer.captura.diagnostico --esperado R1=ancha,R2=ceramico   # mide aciertos contra lo puesto
+    python -m tracer.captura.diagnostico --esperado R1=v02,R2=v01   # mide aciertos contra lo puesto
 
 En pantalla: FPS, IDs vistos, si la base (0–3) está completa, tamaño en px de cada marcador de
 pieza y un AVISO si alguno mide menos de ~20 px. Al cerrar (q / Esc / Ctrl+C) imprime un
@@ -159,7 +159,7 @@ def _parsear_esperado(texto: str | None) -> dict[str, str]:
     try:
         return dict(par.split("=", 1) for par in texto.replace(" ", "").split(",") if par)
     except ValueError:
-        raise SystemExit("--esperado debe ser como R1=ancha,R2=ceramico") from None
+        raise SystemExit("--esperado debe ser como R1=v02,R2=v01") from None
 
 
 def main() -> None:
@@ -170,7 +170,7 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description="Diagnóstico de la cámara con la maqueta")
     ap.add_argument("--camara", default="0", help="índice (0, 1…), URL de cámara IP o archivo de video")
-    ap.add_argument("--esperado", help="variantes puestas en la maqueta, p. ej. R1=ancha,R2=ceramico")
+    ap.add_argument("--esperado", help="variantes puestas en la maqueta, p. ej. R1=v02,R2=v01")
     ap.add_argument("--min_px", type=float, default=MIN_PX, help="tamaño mínimo aceptable de un marcador de pieza")
     ap.add_argument("--ancho", type=int, default=1280)
     ap.add_argument("--alto", type=int, default=720)
