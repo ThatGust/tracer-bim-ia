@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from tracer.contratos import EventoRanuras, Version
 from tracer.core.motor import Motor
 from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila
+from tracer.ui.informe import InformeVariacion
 
 ORIGENES = {
     "regla": ("✓ Regla confirmada", "#0F766E"),
@@ -29,6 +30,7 @@ class VentanaPrincipal(QMainWindow):
     def __init__(self, motor: Motor):
         super().__init__()
         self.motor = motor
+        self.informe = None
         self.setWindowTitle("Tracer · Presupuesto BIM")
         self.setStyleSheet(ESTILO)
         self.resize(1400, 820)
@@ -70,6 +72,9 @@ class VentanaPrincipal(QMainWindow):
         self.selector_version.setAccessibleName("Versión del presupuesto")
         self.selector_version.currentIndexChanged.connect(self._refrescar_presupuesto)
         self.cabecera.addWidget(self.selector_version)
+        self.boton_informe = QPushButton("Informe de variación")
+        self.boton_informe.clicked.connect(self._abrir_informe)
+        self.cabecera.addWidget(self.boton_informe)
         self.distribucion.addWidget(cabecera)
 
     def _crear_presupuesto(self):
@@ -265,9 +270,19 @@ class VentanaPrincipal(QMainWindow):
             self.tabla.item(fila, 7).setForeground(QColor(color))
         self.partidas.update(eliminadas)
         self._mostrar_totales(presupuesto, base)
+        if self.informe is not None and self.informe.isVisible():
+            self.informe.actualizar(self.contrato, version, list(self.diferencias.values()))
         if self.visor is not None:
             estado = next(v.ranuras for v in self.motor.versiones if v.version == version)
             self.visor.mostrar_estado(estado)
+
+    def _abrir_informe(self):
+        if self.informe is None:
+            self.informe = InformeVariacion(self.motor, self)
+        self.informe.actualizar(self.contrato, self.selector_version.currentData(), list(self.diferencias.values()))
+        self.informe.show()
+        self.informe.raise_()
+        self.informe.activateWindow()
 
     def _mostrar_totales(self, presupuesto, base):
         for etiqueta_importe, abreviatura, importe in (

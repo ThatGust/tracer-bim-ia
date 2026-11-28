@@ -1,8 +1,10 @@
 """Flujos de escritorio con el motor real y sin pantalla."""
 import os
 from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 
 import pytest
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tracer.contratos import EventoRanuras
@@ -52,3 +54,18 @@ def test_evento_de_camara_se_entrega_por_el_hilo_qt(ventana):
     QApplication.processEvents()
     assert ventana.selector_version.currentData() == 4
     assert "48,775.68" in ventana.costo_directo.text()
+
+
+def test_informe_abierto_sigue_la_version(ventana):
+    ventana.boton_informe.click()
+    assert ventana.informe.isVisible()
+    ventana.botones_ranuras["R1"]["ancha"].click()
+
+    limite = monotonic() + 2
+    while "531.36" not in ventana.informe.explicacion.toPlainText() and monotonic() < limite:
+        QTest.qWait(10)
+
+    assert "531.36" in ventana.informe.explicacion.toPlainText()
+    assert "plantilla" in ventana.informe.origen.text()
+    assert ventana.informe.tabla.rowCount() == 3
+    assert "748.80" in ventana.informe.tecnico.toPlainText()
