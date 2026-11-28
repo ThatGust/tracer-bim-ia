@@ -18,7 +18,7 @@ class InformeVariacion(QDialog):
         self.setWindowTitle("Tracer · Informe de variación")
         self.resize(880, 590)
         panel = QVBoxLayout(self)
-        panel.addWidget(etiqueta("DATOS DE EJEMPLO", "ejemplo"))
+        panel.addWidget(etiqueta("DESAFÍO 3 · DATOS OFICIALES" if hasattr(motor, "registros") else "DATOS DE EJEMPLO", "ejemplo"))
         self.titulo = etiqueta("", "titulo")
         panel.addWidget(self.titulo)
         panel.addWidget(etiqueta("Partidas afectadas", "secundario"))

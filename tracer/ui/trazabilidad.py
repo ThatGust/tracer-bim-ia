@@ -16,7 +16,7 @@ class Trazabilidad(QDialog):
         self.setWindowTitle("Tracer · Trazabilidad de partida")
         self.resize(1080, 660)
         panel = QVBoxLayout(self)
-        panel.addWidget(etiqueta("DATOS DE EJEMPLO", "ejemplo"))
+        panel.addWidget(etiqueta("DESAFÍO 3 · DATOS OFICIALES" if hasattr(motor, "registros") else "DATOS DE EJEMPLO", "ejemplo"))
         titulo = etiqueta(f"{partida.item} · {partida.descripcion}", "titulo")
         titulo.setWordWrap(True)
         panel.addWidget(titulo)
