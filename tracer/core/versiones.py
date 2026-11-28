@@ -17,8 +17,19 @@ class RegistroVersiones:
         if not self.ruta.exists() and inicial:
             shutil.copy(inicial, self.ruta)
         self._lock = threading.Lock()  # la cámara llama desde otro hilo
-        self._versiones = [Version(**json.loads(l)) for l in self.ruta.read_text(encoding="utf-8").splitlines() if l.strip()] \
-            if self.ruta.exists() else []
+        try:
+            self._versiones = [Version(**json.loads(l)) for l in self.ruta.read_text(encoding="utf-8").splitlines() if l.strip()] \
+                if self.ruta.exists() else []
+            if self.ruta.exists() and not self._versiones:
+                raise ValueError("historial vacío")
+        except (ValueError, TypeError, KeyError) as e:
+            if not inicial:
+                raise
+            respaldo = self.ruta.with_suffix(f".danado-{datetime.now():%Y%m%d-%H%M%S}.jsonl")
+            self.ruta.replace(respaldo)  # se conserva el archivo dañado para revisarlo
+            shutil.copy(inicial, self.ruta)
+            print(f"[tracer] historial dañado ({e}); respaldado en {respaldo.name} y reiniciado desde la semilla")
+            self._versiones = [Version(**json.loads(l)) for l in self.ruta.read_text(encoding="utf-8").splitlines() if l.strip()]
 
     @property
     def todas(self) -> list[Version]:

@@ -58,7 +58,7 @@ def material(m, el, nombre, cache={}):
 def main() -> None:
     m = api.run("project.create_file", version="IFC4")
     proyecto = api.run("root.create_entity", m, ifc_class="IfcProject", name="Vivienda de prueba (DATOS DE EJEMPLO)")
-    api.run("unit.assign_unit", m)
+    api.run("unit.assign_unit", m, length={"is_metric": True, "raw": "METERS"})  # todo en metros: geometría, posiciones y cantidades
     modelo = api.run("context.add_context", m, context_type="Model")
     ctx = api.run("context.add_context", m, context_type="Model", context_identifier="Body",
                   target_view="MODEL_VIEW", parent=modelo)
@@ -94,7 +94,9 @@ def main() -> None:
     def vano(nombre, clase, muro, ancho, alto, x, y, z, rot, mat, ranura=None, variante=None, marcador=None):
         abertura = nuevo("IfcOpeningElement", f"Vano {nombre}", ancho, E + 0.02, alto, x, y, z, rot, contener=False)
         api.run("feature.add_feature", m, feature=abertura, element=muros[muro])
-        el = nuevo(clase, nombre, ancho, 0.05, alto, x, y, z, rot, mat=mat)
+        # Más gruesa que el muro (E + 4 cm) y centrada en él, para que el visor la muestre sin restar el vano
+        dx, dy = 0.02 * np.sin(np.radians(rot)), -0.02 * np.cos(np.radians(rot))
+        el = nuevo(clase, nombre, ancho, E + 0.04, alto, x + dx, y + dy, z, rot, mat=mat)
         api.run("feature.add_filling", m, opening=abertura, element=el)
         qto(m, el, "Qto_WindowBaseQuantities" if clase == "IfcWindow" else "Qto_DoorBaseQuantities",
             {"Width": ancho, "Height": alto})

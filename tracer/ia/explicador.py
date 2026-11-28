@@ -40,7 +40,9 @@ _NUM = re.compile(r"\d[\d,]*\.?\d*")
 def explicar(difs: list[Diferencia], contexto: str = "") -> tuple[str, str]:
     """Devuelve (texto, origen). origen = 'plantilla' o 'api'."""
     base = explicacion_base(difs)
-    if not os.getenv("ANTHROPIC_API_KEY") or not difs:
+    # La redacción con IA puede cambiar signos o atribuciones aunque conserve los dígitos (revisión de Codex):
+    # solo se activa a propósito con TRACER_IA_REDACCION=1.
+    if not os.getenv("ANTHROPIC_API_KEY") or os.getenv("TRACER_IA_REDACCION") != "1" or not difs:
         return base, "plantilla"
     try:
         import anthropic

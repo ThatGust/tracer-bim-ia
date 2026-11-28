@@ -126,17 +126,24 @@ class Captura:
     # --- ciclo de vida ---
     def iniciar(self) -> "Captura":
         if self._hilo and self._hilo.is_alive():
-            return self
+            if not self._parar.is_set():
+                return self
+            self._hilo.join(2.0)  # se estaba deteniendo: esperar antes de abrir otra captura
+            if self._hilo.is_alive():
+                return self  # sigue bloqueado en read(): nunca dos hilos sobre la misma cámara
         self._parar.clear()
         self._hilo = threading.Thread(target=self._bucle, name="tracer-captura", daemon=True)
         self._hilo.start()
         return self
 
-    def detener(self, espera: float = 3.0) -> None:
+    def detener(self, espera: float = 0.5) -> None:
+        # Espera corta para no congelar Qt; si el hilo sigue en read(), se conserva la referencia
+        # para que iniciar() no arranque un segundo hilo. El hilo sale solo al volver de read().
         self._parar.set()
         if self._hilo:
             self._hilo.join(espera)
-        self._hilo = None
+            if not self._hilo.is_alive():
+                self._hilo = None
 
     @property
     def activa(self) -> bool:

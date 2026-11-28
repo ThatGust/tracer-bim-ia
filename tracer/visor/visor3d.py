@@ -71,6 +71,12 @@ def _extraer_mallas_modelo(modelo: ifcopenshell.file) -> dict[str, pv.PolyData]:
         config.set("use-world-coords", True)
     except Exception:
         config.set(config.USE_WORLD_COORDS, True)
+    # Integración: el muro aloja los vanos de ambas variantes de V-2; sin restar aberturas,
+    # el muro se ve continuo y la ventana activa (más gruesa que el muro) sobresale en las dos caras.
+    try:
+        config.set("disable-opening-subtractions", True)
+    except Exception:
+        pass
 
     iterador = ifcopenshell.geom.iterator(config, modelo, exclude=list(CLASES_EXCLUIDAS))
     mallas: dict[str, pv.PolyData] = {}
