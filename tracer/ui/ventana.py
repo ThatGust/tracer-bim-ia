@@ -2,14 +2,16 @@
 from collections import defaultdict
 from pathlib import Path
 import sys
+from weakref import ref
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QHBoxLayout, QMainWindow, QMessageBox,
+    QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QMainWindow, QMessageBox,
     QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from tracer.contratos import EventoRanuras, Version
 from tracer.core.motor import Motor
 from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila
 
@@ -22,6 +24,8 @@ ORIGENES = {
 
 
 class VentanaPrincipal(QMainWindow):
+    version_nueva = Signal(object)
+
     def __init__(self, motor: Motor):
         super().__init__()
         self.motor = motor
@@ -36,6 +40,15 @@ class VentanaPrincipal(QMainWindow):
         self._crear_cabecera()
         self._crear_presupuesto()
         self._crear_totales()
+        self.version_nueva.connect(self._recibir_version, Qt.ConnectionType.QueuedConnection)
+        ventana = ref(self)
+
+        def avisar(version):
+            destino = ventana()
+            if destino is not None:
+                destino.version_nueva.emit(version)
+
+        self.motor.suscribir(avisar)
         self._cargar_versiones()
         self._cargar_propuestas()
 
@@ -142,7 +155,54 @@ class VentanaPrincipal(QMainWindow):
         self.confirmar.clicked.connect(self._confirmar_propuesta)
         derecha.addWidget(self.confirmar)
         derecha.addStretch()
+        self._crear_plan_b(derecha)
         return panel
+
+    def _crear_plan_b(self, derecha):
+        derecha.addWidget(etiqueta("Plan B · Obra manual", "titulo"))
+        self.botones_ranuras = {}
+        self.grupos_ranuras = {}
+        for ranura, datos in self.motor.ranuras["ranuras"].items():
+            rotulo = etiqueta(f"{ranura} · {datos['nombre']}", "secundario")
+            rotulo.setWordWrap(True)
+            derecha.addWidget(rotulo)
+            fila = QHBoxLayout()
+            grupo = QButtonGroup(self)
+            botones = {}
+            for variante in datos["variantes"]:
+                boton = QPushButton(variante.capitalize())
+                boton.setAccessibleName(f"{ranura} · {variante}")
+                boton.setCheckable(True)
+                boton.clicked.connect(
+                    lambda _marcado, r=ranura, v=variante: self._aplicar_variante(r, v)
+                )
+                grupo.addButton(boton)
+                fila.addWidget(boton)
+                botones[variante] = boton
+            derecha.addLayout(fila)
+            self.botones_ranuras[ranura] = botones
+            self.grupos_ranuras[ranura] = grupo
+
+    def _aplicar_variante(self, ranura, variante):
+        try:
+            self.motor.aplicar_ranuras(EventoRanuras({ranura: variante}, {}, "manual"))
+        except (OSError, ValueError) as error:
+            self._mostrar_ranuras(self.motor.versiones[-1].ranuras)
+            QMessageBox.warning(self, "Error al aplicar la variante", str(error))
+
+    def _mostrar_ranuras(self, activas):
+        for ranura, botones in self.botones_ranuras.items():
+            grupo = self.grupos_ranuras[ranura]
+            grupo.setExclusive(False)
+            for variante, boton in botones.items():
+                boton.setChecked(variante == activas.get(ranura))
+            grupo.setExclusive(True)
+
+    @Slot(object)
+    def _recibir_version(self, version: Version):
+        if self.selector_version.findData(version.version) == -1:
+            self._cargar_versiones()
+            self._cargar_propuestas()
 
     def _crear_totales(self):
         panel = QFrame()
@@ -174,6 +234,7 @@ class VentanaPrincipal(QMainWindow):
                     f"{version.ts} · {version.nota or version.fuente}", Qt.ItemDataRole.ToolTipRole,
                 )
             self.selector_version.setCurrentIndex(len(versiones) - 1)
+        self._mostrar_ranuras(versiones[-1].ranuras)
         self._refrescar_presupuesto()
 
     def _refrescar_presupuesto(self):
