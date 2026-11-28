@@ -29,6 +29,14 @@ class Motor:
         self.elementos: list[Elemento] = ifc_reader.leer(self.ruta_ifc)
         self._por_guid = {e.guid: e for e in self.elementos}
         self.plantillas = metrado.cargar_plantillas(self.data / "plantillas.json")
+        # Las confirmaciones del revisor van en un archivo local, junto al historial de versiones y fuera de git:
+        # así un ensayo de la demo no modifica plantillas.json (versionado) ni rompe las pruebas.
+        self._ruta_confirmadas = Path(versiones).with_name("plantillas_confirmadas.json") if versiones             else self.data / "plantillas_confirmadas.json"
+        if self._ruta_confirmadas.exists():
+            confirmadas = set(json.loads(self._ruta_confirmadas.read_text(encoding="utf-8")))
+            for p in self.plantillas:
+                if p["item"] in confirmadas:
+                    p["confirmada"] = True
         self.apus, self.manuales = presupuesto.cargar_apu(self.data / "apu.json")
         self.ranuras = json.loads((self.data / "ranuras.json").read_text(encoding="utf-8"))
         self.registro = RegistroVersiones(versiones or self.data / "versiones.jsonl", self.data / "versiones_inicial.jsonl")
@@ -99,8 +107,6 @@ class Motor:
         for p in self.plantillas:
             if p["item"] == item:
                 p["confirmada"] = True
-        ruta = self.data / "plantillas.json"
-        data = json.loads(ruta.read_text(encoding="utf-8"))
-        data["plantillas"] = self.plantillas
-        ruta.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        previas = set(json.loads(self._ruta_confirmadas.read_text(encoding="utf-8"))) if self._ruta_confirmadas.exists() else set()
+        self._ruta_confirmadas.write_text(json.dumps(sorted(previas | {item}), ensure_ascii=False), encoding="utf-8")
         self._cache.clear()
