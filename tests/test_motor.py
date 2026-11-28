@@ -73,3 +73,12 @@ def test_explicacion_usa_numeros_del_motor(motor, monkeypatch):
     motor.aplicar_ranuras(EventoRanuras({"R1": "ancha"}, {"R1": 13}, "camara"))
     informe, texto, origen = motor.explicar(3, 4)
     assert origen == "plantilla" and "531.36" in texto and len(informe) == 3
+
+
+def test_confirmar_no_toca_plantillas_versionadas(tmp_path):
+    from pathlib import Path
+    original = (Path(__file__).parents[1] / "data" / "plantillas.json").read_text(encoding="utf-8")
+    m = Motor(versiones=tmp_path / "versiones.jsonl")
+    m.confirmar_plantilla("08.01.01")
+    assert (Path(__file__).parents[1] / "data" / "plantillas.json").read_text(encoding="utf-8") == original
+    assert Motor(versiones=tmp_path / "versiones.jsonl").presupuesto(3).partidas[-2].origen == "regla"
