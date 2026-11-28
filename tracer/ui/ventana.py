@@ -1,5 +1,6 @@
 """Ventana de presupuesto de Tracer, alimentada por Motor."""
 from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 import sys
 import threading
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from tracer.contratos import EventoRanuras, Version
 from tracer.core.motor import Motor
+from tracer.ui.aviso_costo import AvisoCosto
 from tracer.ui.camara import PanelCamara
 from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila, reajustar_panel
 from tracer.ui.contratacion import DialogoContratacion
@@ -37,9 +39,9 @@ class VentanaPrincipal(QMainWindow):
         self.motor = motor
         self.informe = None
         self.dialogo_contratacion = None
+        self._presupuesto_mostrado = None
         self.setWindowTitle("Tracer · Presupuesto BIM")
         self.setStyleSheet(ESTILO)
-        self.resize(1400, 820)
         central = QWidget()
         self.setCentralWidget(central)
         self.distribucion = QVBoxLayout(central)
@@ -48,6 +50,8 @@ class VentanaPrincipal(QMainWindow):
         self._crear_cabecera()
         self._crear_presupuesto()
         self._crear_totales()
+        self._aviso_costo = AvisoCosto(self.cabecera.parentWidget())
+        self.resize(1400, 820)
         self.version_nueva.connect(self._recibir_version, Qt.ConnectionType.QueuedConnection)
         self.escaneo_listo.connect(self._mostrar_escaneo)
         ventana = ref(self)
@@ -103,6 +107,11 @@ class VentanaPrincipal(QMainWindow):
         menu.addAction("Ocultar escaneo", self._ocultar_escaneo)
         self.boton_escaneo.setMenu(menu)
         self.cabecera.addWidget(self.boton_escaneo)
+        self.boton_demo = QPushButton("▶ Demo")
+        self.boton_demo.setObjectName("primario")
+        self.boton_demo.setToolTip("Recorrido automático: cambio de W01, informe, trazabilidad, contratación y escaneo")
+        self.boton_demo.clicked.connect(lambda: __import__("tracer.ui.demo", fromlist=["iniciar_demo"]).iniciar_demo(self))
+        self.cabecera.addWidget(self.boton_demo)
         self.distribucion.addWidget(cabecera)
 
     def _crear_presupuesto(self):
@@ -369,6 +378,34 @@ class VentanaPrincipal(QMainWindow):
             # Integración: lo que difiere del contrato se ve en cian (AGENTS.md §5, "según lo construido")
             cambiados = sorted({g for d in self.diferencias.values() for g in d.guids})
             self.visor.resaltar(cambiados, "obra" if cambiados else "limpiar")
+
+        anterior = self._presupuesto_mostrado
+        self._presupuesto_mostrado = presupuesto
+        if anterior is not None and anterior.version != version:
+            self.mostrar_aviso_costo(
+                anterior.costo_directo, presupuesto.costo_directo, self._texto_cambio(anterior.version, version),
+            )
+
+    def _texto_cambio(self, anterior, actual):
+        estados = {v.version: v.ranuras for v in self.motor.versiones}
+        antes, despues = estados[anterior], estados[actual]
+        cambios = [r for r in antes.keys() | despues.keys() if antes.get(r) != despues.get(r)]
+        if len(cambios) == 1:
+            ranura = cambios[0]
+            nombre = self.motor.ranuras["ranuras"].get(ranura, {}).get("nombre")
+            variante = despues.get(ranura)
+            if nombre and variante:
+                return f"{ranura} · {nombre} → {variante.upper()}"
+        return f"versión v{anterior} → v{actual}"
+
+    def mostrar_aviso_costo(self, cd_antes: Decimal, cd_despues: Decimal, texto: str):
+        """Proyecta el cambio entre dos costos directos obtenidos del motor."""
+        self._aviso_costo.mostrar(cd_antes, cd_despues, texto)
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        if self._aviso_costo.isVisible():
+            self._aviso_costo.ubicar()
 
     def _abrir_informe(self):
         if self.informe is None:
