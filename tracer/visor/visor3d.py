@@ -18,6 +18,8 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
+from tracer.visor.desafio3d import mallas_desafio
+
 # Degradado claro del fondo del visor (encargo).
 FONDO_SUPERIOR = "#F4F6F9"
 FONDO_INFERIOR = "#DCE3EB"
@@ -196,19 +198,49 @@ def _texto_leyenda_escaneo(tolerancia: float) -> str:
     return f"Escaneo · tolerancia ±{valor} cm"
 
 
+def _metadatos_desde_mallas(
+    mallas: dict[str, pv.PolyData],
+    clases: dict[str, str] | None = None,
+) -> dict[str, _MetaElemento]:
+    """Construye metadatos mínimos para mallas directas (p. ej. mallas_desafio)."""
+    metadatos: dict[str, _MetaElemento] = {}
+    for guid, malla in mallas.items():
+        clase = (clases or {}).get(guid, "")
+        nombre = ""
+        if not clase and "clase_ifc" in malla.field_data and len(malla.field_data["clase_ifc"]) > 0:
+            clase = str(malla.field_data["clase_ifc"][0])
+        if "nombre" in malla.field_data and len(malla.field_data["nombre"]) > 0:
+            nombre = str(malla.field_data["nombre"][0])
+        metadatos[guid] = _MetaElemento(guid=guid, clase=clase, nombre=nombre or guid)
+    return metadatos
+
+
 class Visor3D(QWidget):
-    """Widget Qt que renderiza un modelo IFC en 3D y permite filtrar variantes y resaltar por GlobalId."""
+    """Widget Qt que renderiza un modelo IFC (o mallas directas) en 3D y permite resaltar por GlobalId."""
 
     elemento_clic = Signal(str)
 
-    def __init__(self, ruta_ifc: str | Path, parent: QWidget | None = None):
+    def __init__(
+        self,
+        ruta_ifc: str | Path | None = None,
+        parent: QWidget | None = None,
+        *,
+        mallas: dict[str, pv.PolyData] | None = None,
+        clases: dict[str, str] | None = None,
+    ):
         super().__init__(parent)
-        self.ruta_ifc = Path(ruta_ifc)
+        self.ruta_ifc = Path(ruta_ifc) if ruta_ifc is not None else None
         offscreen = _es_offscreen()
         if offscreen:
             pv.OFF_SCREEN = True
 
-        self._mallas, self._metadatos = _cargar_escena(self.ruta_ifc)
+        if mallas is not None:
+            self._mallas = dict(mallas)
+            self._metadatos = _metadatos_desde_mallas(self._mallas, clases)
+        elif self.ruta_ifc is not None:
+            self._mallas, self._metadatos = _cargar_escena(self.ruta_ifc)
+        else:
+            self._mallas, self._metadatos = {}, {}
         self._actores: dict[str, object] = {}
         self._actor_a_guid: dict[int, str] = {}
         self._estilo_base: dict[str, tuple[str, float]] = {}
@@ -232,6 +264,54 @@ class Visor3D(QWidget):
         self._construir_escena()
         self._configurar_picking()
         self._ajustar_vista_inicial()
+
+    @classmethod
+    def desde_mallas(
+        cls,
+        mallas: dict[str, pv.PolyData],
+        parent: QWidget | None = None,
+        *,
+        clases: dict[str, str] | None = None,
+    ) -> "Visor3D":
+        """Crea un Visor3D directamente desde un diccionario guid -> PolyData (sin archivo IFC)."""
+        return cls(ruta_ifc=None, parent=parent, mallas=mallas, clases=clases)
+
+    def actualizar_mallas(
+        self,
+        mallas: dict[str, pv.PolyData],
+        *,
+        clases: dict[str, str] | None = None,
+        reencuadrar: bool = False,
+    ) -> None:
+        """Reemplaza las mallas mostradas (útil al cambiar V01↔V02 en el Desafío 3)."""
+        estaba_vacio = not self._mallas
+        resaltados_previos = dict(self._resaltados)
+        for actor in list(self._actores.values()):
+            try:
+                self._plotter.remove_actor(actor, render=False)
+            except Exception:
+                pass
+        self._actores.clear()
+        self._actor_a_guid.clear()
+        self._estilo_base.clear()
+        self._resaltados.clear()
+        self._visibles.clear()
+
+        self._mallas = dict(mallas)
+        self._metadatos = _metadatos_desde_mallas(self._mallas, clases)
+        self._construir_escena()
+
+        por_modo: dict[str, list[str]] = {}
+        for guid, modo in resaltados_previos.items():
+            if guid in self._actores:
+                por_modo.setdefault(modo, []).append(guid)
+        for modo, guids in por_modo.items():
+            self.resaltar(guids, modo)
+
+        if estaba_vacio or reencuadrar:
+            self._ajustar_vista_inicial()
+        else:
+            self._renderizar()
 
     def _construir_escena(self) -> None:
         for guid, malla in self._mallas.items():
