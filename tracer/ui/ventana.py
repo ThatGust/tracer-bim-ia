@@ -2,12 +2,13 @@
 from collections import defaultdict
 from pathlib import Path
 import sys
+import threading
 from weakref import ref
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QMainWindow, QMessageBox,
+    QFileDialog, QMenu, QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QMainWindow, QMessageBox,
     QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -28,6 +29,7 @@ ORIGENES = {
 
 class VentanaPrincipal(QMainWindow):
     version_nueva = Signal(object)
+    escaneo_listo = Signal(object)  # Analisis o Exception, desde el hilo del escaneo
 
     def __init__(self, motor: Motor):
         super().__init__()
@@ -45,6 +47,7 @@ class VentanaPrincipal(QMainWindow):
         self._crear_presupuesto()
         self._crear_totales()
         self.version_nueva.connect(self._recibir_version, Qt.ConnectionType.QueuedConnection)
+        self.escaneo_listo.connect(self._mostrar_escaneo)
         ventana = ref(self)
 
         def avisar(version):
@@ -86,6 +89,15 @@ class VentanaPrincipal(QMainWindow):
         self.boton_camara.setCheckable(True)
         self.boton_camara.toggled.connect(self._alternar_camara)
         self.cabecera.addWidget(self.boton_camara)
+        # D-13: escaneo de obra (RealityScan o sintético). Solo detecta; el motor valoriza.
+        self.boton_escaneo = QPushButton("Escaneo de obra")
+        self.boton_escaneo.setIcon(QIcon(str(recursos / "cubo_ifc.png")))
+        menu = QMenu(self.boton_escaneo)
+        menu.addAction("Escaneo sintético de la obra (demo)", lambda: self._ejecutar_escaneo(None))
+        menu.addAction("Cargar escaneo (OBJ, PLY, GLB)…", self._elegir_escaneo)
+        menu.addAction("Ocultar escaneo", self._ocultar_escaneo)
+        self.boton_escaneo.setMenu(menu)
+        self.cabecera.addWidget(self.boton_escaneo)
         self.distribucion.addWidget(cabecera)
 
     def _crear_presupuesto(self):
@@ -133,7 +145,19 @@ class VentanaPrincipal(QMainWindow):
         self.vistas = QStackedWidget()
         self.vistas.setMinimumHeight(140)
         self.vistas.addWidget(visor)
-        centro.addWidget(self.vistas)
+        contenedor = QWidget()
+        columna = QVBoxLayout(contenedor)
+        columna.setContentsMargins(0, 0, 0, 0)
+        columna.addWidget(self.vistas, 1)
+        self.barra_cobertura = None
+        try:
+            from tracer.visor.cobertura import BarraCobertura
+            self.barra_cobertura = BarraCobertura()
+            self.barra_cobertura.hide()
+            columna.addWidget(self.barra_cobertura)
+        except Exception as error:  # noqa: BLE001
+            print(f"[tracer] barra de cobertura no disponible: {error!r}")
+        centro.addWidget(contenedor)
         self._crear_camara()
 
         panel = QFrame()
@@ -438,6 +462,60 @@ class VentanaPrincipal(QMainWindow):
             self.boton_camara.setChecked(False)
             self.visor.encuadrar(guid)
 
+
+    # --- Escaneo de obra (D-13) ---
+    def _elegir_escaneo(self):
+        ruta, _ = QFileDialog.getOpenFileName(self, "Cargar escaneo", str(self.motor.data / "escaneos"),
+                                              "Escaneos (*.obj *.ply *.glb *.gltf *.stl)")
+        if ruta:
+            self._ejecutar_escaneo(ruta)
+
+    def _ejecutar_escaneo(self, ruta):
+        """ruta=None: escaneo sintético desde el IFC con la obra 'según lo construido' (V-2 ancha)."""
+        self.boton_escaneo.setEnabled(False)
+        self.boton_escaneo.setText("Escaneando…")
+        if self.barra_cobertura is not None:
+            self.barra_cobertura.show()
+            self.barra_cobertura.set_valor(0.0, "procesando el escaneo…")
+            self.barra_cobertura.animar_hasta(0.6, 2500, "procesando el escaneo…")
+        estado = {**self.motor.registro.actual.ranuras, "R1": "ancha"}
+
+        def trabajo():
+            try:
+                from tracer.escaneo import flujo
+                analisis = flujo.analizar_archivo(ruta, self.motor) if ruta else flujo.analizar_sintetico(self.motor, estado)
+                self.escaneo_listo.emit(analisis)
+            except Exception as error:  # noqa: BLE001
+                self.escaneo_listo.emit(error)
+
+        threading.Thread(target=trabajo, name="tracer-escaneo", daemon=True).start()
+
+    @Slot(object)
+    def _mostrar_escaneo(self, analisis):
+        self.boton_escaneo.setEnabled(True)
+        self.boton_escaneo.setText("Escaneo de obra")
+        if isinstance(analisis, Exception):
+            if self.barra_cobertura is not None:
+                self.barra_cobertura.hide()
+            QMessageBox.warning(self, "Escaneo de obra", f"No se pudo analizar el escaneo: {analisis}")
+            return
+        from tracer.escaneo import flujo
+        resultado = analisis.resultado
+        completos = sum(1 for e in resultado.elementos if e.cobertura >= 0.5)
+        etiqueta_fuente = "escaneo sintético" if analisis.sintetico else "escaneo de obra"
+        detalle = f"{completos} de {len(resultado.elementos)} elementos · {etiqueta_fuente}"
+        if self.barra_cobertura is not None:
+            self.barra_cobertura.animar_hasta(resultado.cobertura_total, 1200, detalle)
+        self.vistas.setCurrentIndex(0)
+        if self.visor is not None:
+            self.visor.mostrar_escaneo(analisis.nube, analisis.distancias, resultado.tolerancia)
+        flujo.aplicar(self.motor, resultado)  # el motor crea la versión y valoriza; la UI se refresca por su señal
+
+    def _ocultar_escaneo(self):
+        if self.visor is not None:
+            self.visor.ocultar_escaneo()
+        if self.barra_cobertura is not None:
+            self.barra_cobertura.hide()
 
 def main():
     aplicacion = QApplication(sys.argv)
