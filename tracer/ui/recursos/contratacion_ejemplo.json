@@ -1,0 +1,29 @@
+{
+  "rotulo": "DATOS DE EJEMPLO · maestros y proveedores ficticios",
+  "obra": {
+    "distrito": "Cerro Colorado",
+    "latitud": -16.378789,
+    "longitud": -71.560448,
+    "fuente": "Desafío 3 · 09_Datos_del_Proyecto.json · proyecto.wgs84"
+  },
+  "apu_demo": {
+    "materiales": [
+      {"nombre": "Ladrillo King Kong", "cantidad": 40, "precio": 1.16},
+      {"nombre": "Mortero", "cantidad": 0.03, "precio": 410}
+    ],
+    "fraccion_herramientas_mo": 0.05
+  },
+  "profesionales": [
+    {"nombre": "Maestro A", "distrito": "Cerro Colorado", "operario_hh": 24, "peon_hh": 18, "rendimiento": 12, "obras_tracer": 6},
+    {"nombre": "Maestro B", "distrito": "Cayma", "operario_hh": 25, "peon_hh": 20, "rendimiento": 10, "obras_tracer": 4},
+    {"nombre": "Maestro C", "distrito": "Paucarpata", "operario_hh": 28, "peon_hh": 21, "rendimiento": 9, "obras_tracer": 8},
+    {"nombre": "Maestro D", "distrito": "Yura", "operario_hh": 23, "peon_hh": 18, "rendimiento": 13, "obras_tracer": 0},
+    {"nombre": "Maestro E", "distrito": "Socabaya", "operario_hh": 26, "peon_hh": 19, "rendimiento": 11, "obras_tracer": 0}
+  ],
+  "proveedores": [
+    {"nombre": "Proveedor A", "distrito": "Cerro Colorado", "latitud": -16.382, "longitud": -71.606, "precio_millar": 940, "flete_km": 7.50, "capacidad": 2800, "plazo_dias": 1},
+    {"nombre": "Proveedor B", "distrito": "Yura", "latitud": -16.311, "longitud": -71.640, "precio_millar": 865, "flete_km": 6.50, "capacidad": 3500, "plazo_dias": 2},
+    {"nombre": "Proveedor C", "distrito": "Cayma", "latitud": -16.345, "longitud": -71.530, "precio_millar": 975, "flete_km": 8, "capacidad": 2200, "plazo_dias": 1},
+    {"nombre": "Proveedor D", "distrito": "Paucarpata", "latitud": -16.434, "longitud": -71.498, "precio_millar": 900, "flete_km": 9, "capacidad": 1800, "plazo_dias": 3}
+  ]
+}

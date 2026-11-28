@@ -16,6 +16,7 @@ from tracer.contratos import EventoRanuras, Version
 from tracer.core.motor import Motor
 from tracer.ui.camara import PanelCamara
 from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila, reajustar_panel
+from tracer.ui.contratacion import DialogoContratacion
 from tracer.ui.informe import InformeVariacion
 from tracer.ui.trazabilidad import Trazabilidad
 
@@ -35,6 +36,7 @@ class VentanaPrincipal(QMainWindow):
         super().__init__()
         self.motor = motor
         self.informe = None
+        self.dialogo_contratacion = None
         self.setWindowTitle("Tracer · Presupuesto BIM")
         self.setStyleSheet(ESTILO)
         self.resize(1400, 820)
@@ -84,6 +86,9 @@ class VentanaPrincipal(QMainWindow):
         self.boton_informe.setIcon(QIcon(str(recursos / "documentos.png")))
         self.boton_informe.clicked.connect(self._abrir_informe)
         self.cabecera.addWidget(self.boton_informe)
+        self.boton_contratacion = QPushButton("Contratación")
+        self.boton_contratacion.clicked.connect(self.abrir_contratacion)
+        self.cabecera.addWidget(self.boton_contratacion)
         self.boton_camara = QPushButton("Cámara de obra")
         self.boton_camara.setIcon(QIcon(str(recursos / "tablet_ar.png")))
         self.boton_camara.setCheckable(True)
@@ -210,6 +215,8 @@ class VentanaPrincipal(QMainWindow):
         self.boton_camara.setChecked(False)
         if self.informe is not None:
             self.informe.close()
+        if self.dialogo_contratacion is not None:
+            self.dialogo_contratacion.close()
         super().closeEvent(evento)
 
     def _crear_panel_propuestas(self):
@@ -371,6 +378,16 @@ class VentanaPrincipal(QMainWindow):
         self.informe.show()
         self.informe.raise_()
         self.informe.activateWindow()
+
+    def abrir_contratacion(self):
+        version = self.selector_version.currentData()
+        if self.dialogo_contratacion is None or self.dialogo_contratacion.version != version:
+            if self.dialogo_contratacion is not None:
+                self.dialogo_contratacion.close()
+                self.dialogo_contratacion.deleteLater()
+            self.dialogo_contratacion = DialogoContratacion(self.motor, version, self)
+        self.dialogo_contratacion.open()
+        return self.dialogo_contratacion
 
     def _abrir_trazabilidad_tabla(self, fila, _columna):
         self._abrir_trazabilidad(self.tabla.item(fila, 0).text(), self)
