@@ -31,9 +31,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--auditar", action="store_true", help="auditar 07_Presupuesto_con_Errores")
     ap.add_argument("--sin_partidas", action="store_true", help="no listar el detalle por partida")
     ap.add_argument("--app", action="store_true", help="abrir Tracer (la UI) con los datos del desafío")
+    ap.add_argument("--desde", choices=VERSIONES, default="V02",
+                    help="con --app: V01 = arrancar solo con V01 (demo en vivo: cada pieza cambiada suma su efecto)")
     args = ap.parse_args(argv)
 
-    m = crear_motor_desafio(args.carpeta)
+    m = crear_motor_desafio(args.carpeta, args.desde if args.app else "V02")
     if args.app:
         return abrir_app(m)
     print(f"DESAFÍO 3 · {m.datos.naturaleza}")

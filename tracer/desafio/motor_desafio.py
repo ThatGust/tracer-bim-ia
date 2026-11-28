@@ -84,7 +84,11 @@ class _Registro:
 class MotorDesafio:
     """Fachada como tracer.core.motor.Motor, sobre los datos oficiales del Desafío 3."""
 
-    def __init__(self, carpeta: str | Path):
+    def __init__(self, carpeta: str | Path, desde: str = "V02"):
+        """`desde="V01"`: arranca solo con V01 (para la demo en vivo: cada pieza que se cambia en la maqueta
+        crea una versión y la etiqueta AR muestra su efecto en todo el edificio, con el signo de V01→V02)."""
+        if desde not in ("V01", "V02"):
+            raise ValueError("desde debe ser 'V01' o 'V02'")
         self.datos = carga.cargar(carpeta)
         self.data = self.datos.carpeta
         self.ruta_ifc = self.data / "sin_ifc_el_desafio_trae_registros.ifc"  # el visor 3D lo informa y sigue
@@ -103,7 +107,7 @@ class MotorDesafio:
         self._versiones = [
             Version(1, ahora, {}, "contrato", dict(V01), "V01 · proyecto original (Desafío 3)"),
             Version(2, ahora, {}, "modelo", dict(V02), "V02 · modificaciones del proyecto (sin cemento)"),
-        ]
+        ][: 1 if desde == "V01" else 2]
         self._oyentes: list[Callable[[Version], None]] = []
         self._cache: dict[tuple, tuple] = {}
 
@@ -258,5 +262,5 @@ class MotorDesafio:
         return v
 
 
-def crear_motor_desafio(carpeta: str | Path = "data/desafio3") -> MotorDesafio:
-    return MotorDesafio(carpeta)
+def crear_motor_desafio(carpeta: str | Path = "data/desafio3", desde: str = "V02") -> MotorDesafio:
+    return MotorDesafio(carpeta, desde)

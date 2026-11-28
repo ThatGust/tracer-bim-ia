@@ -269,3 +269,26 @@ def test_reglas_metrado_de_elemento():
     regs = [reg("N1-D01-M02", "Muro exterior", longitud_m=3.8, altura_m=2.6, espesor_m=0.15)]
     assert reglas.metrado_de_elemento(regs, "N1-D01-M02", "ARQ-001") == D("9.88")
     assert reglas.metrado_de_elemento(regs, "N1-D01-M02", "ARQ-010") is None
+
+
+def test_desde_v01_para_la_demo_en_vivo(tmp_path):
+    m = crear_motor_desafio(mini_proyecto(tmp_path / "mini"), desde="V01")
+    assert [v.version for v in m.versiones] == [1] and m.registro.actual.ranuras == V01
+    v = m.aplicar_ranuras(EventoRanuras({"R1": "v02"}, {"R1": 11}, "camara"))
+    assert v.version == 2 and m.presupuesto(2).costo_directo - m.presupuesto(1).costo_directo == D("144.00")
+    with pytest.raises(ValueError):
+        crear_motor_desafio(mini_proyecto(tmp_path / "otro"), desde="V03")
+
+
+@oficial
+def test_oficial_camara_suma_el_cambio_de_todo_el_edificio():
+    # Pitch: arranca en V01; la cámara ve la ventana W01 de 1.80×1.50 en la maqueta -> +2,304.00 (16 dptos)
+    from tracer.captura import simulador
+    from tracer.captura.camara import Captura
+    m = crear_motor_desafio(OFICIAL, desde="V01")
+    cfg = simulador.cfg_desafio()
+    base = {r: "v01" for r in cfg["ranuras"]}
+    cap = Captura(m, n=10)
+    for _ in range(10):
+        v = cap.procesar(simulador.plano(cfg, {**base, "R1": "v02"}))
+    assert v.version == 2 and cap.etiquetas_activas() == {"R1": "▲ +S/ 2,304.00 · Ventana W01 1.80×1.50 m"}
