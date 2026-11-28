@@ -166,10 +166,10 @@ def main() -> None:
     import json
     from pathlib import Path
 
-    from tracer.captura.camara import abrir_camara
+    from tracer.captura.camara import abrir_camara, es_archivo
 
     ap = argparse.ArgumentParser(description="Diagnóstico de la cámara con la maqueta")
-    ap.add_argument("--camara", default="0", help="índice (0, 1…) o URL de cámara IP")
+    ap.add_argument("--camara", default="0", help="índice (0, 1…), URL de cámara IP o archivo de video")
     ap.add_argument("--esperado", help="variantes puestas en la maqueta, p. ej. R1=ancha,R2=ceramico")
     ap.add_argument("--min_px", type=float, default=MIN_PX, help="tamaño mínimo aceptable de un marcador de pieza")
     ap.add_argument("--ancho", type=int, default=1280)
@@ -181,25 +181,34 @@ def main() -> None:
     for flujo in (sys.stdout, sys.stderr):
         if hasattr(flujo, "reconfigure"):
             flujo.reconfigure(encoding="utf-8", errors="replace")
-    if args.sin_ventana and not args.segundos:
-        ap.error("--sin_ventana necesita --segundos")
+    archivo = es_archivo(args.camara)
+    if args.sin_ventana and not args.segundos and not archivo:
+        ap.error("--sin_ventana necesita --segundos (salvo con un archivo de video)")
 
     cfg = json.loads(Path(args.ranuras).read_text(encoding="utf-8"))
     diag = Diagnostico(cfg, _parsear_esperado(args.esperado), args.min_px)
     video = abrir_camara(args.camara, args.ancho, args.alto)
     if not video.isOpened():
         raise SystemExit(f"No se pudo abrir la cámara {args.camara!r}. Prueba --camara 1, 2 o la URL del celular.")
-    print(f"Cámara {args.camara!r} abierta ({int(video.get(cv2.CAP_PROP_FRAME_WIDTH))}x"
+    print(f"{'Video' if archivo else 'Cámara'} {args.camara!r} abierto ({int(video.get(cv2.CAP_PROP_FRAME_WIDTH))}x"
           f"{int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))}). q o Esc para terminar.", flush=True)
     ventana = "Tracer - diagnostico (q para salir)"
     if not args.sin_ventana:
         cv2.namedWindow(ventana, cv2.WINDOW_NORMAL)
+    # Un video con ventana se muestra a su velocidad real; sin ventana se procesa lo más rápido posible.
+    espera_ms = 1
+    if archivo and not args.sin_ventana:
+        fps_video = video.get(cv2.CAP_PROP_FPS) or 20
+        espera_ms = max(1, int(1000 / fps_video) - 5)
     inicio = t0 = time.monotonic()
     fps, cuadros_fps, fallos = 0.0, 0, 0
     try:
         while not args.segundos or time.monotonic() - inicio < args.segundos:
             ok, cuadro = video.read()
             if not ok or cuadro is None:
+                if archivo:
+                    print("Fin del video.", flush=True)
+                    break
                 fallos += 1
                 if fallos > 50:
                     print("Se perdió la cámara.", flush=True)
@@ -213,7 +222,7 @@ def main() -> None:
                 fps, cuadros_fps, t0 = cuadros_fps / (time.monotonic() - t0), 0, time.monotonic()
             if not args.sin_ventana:
                 cv2.imshow(ventana, diag.dibujar(cuadro, info, fps))
-                if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
+                if cv2.waitKey(espera_ms) & 0xFF in (ord("q"), 27):
                     break
     except KeyboardInterrupt:
         pass
