@@ -1,0 +1,68 @@
+{
+  "_nota": "Escenas del video de demostración (ver video/guion.md). Tiempos en segundos. 'inicio'/'duracion': tramo de la toma que se usa; 'subtitulos': tiempos relativos al inicio de la escena. 'simulado': true -> mostrar 'etiqueta' visible toda la escena. Las cifras solo aparecen si se ven en la toma (salen de la app).",
+  "resolucion": [1920, 1080],
+  "fps": 30,
+  "rotulo_permanente": "Datos de ejemplo",
+  "paleta": {"fondo": "#13233A", "acento": "#E8A33D", "texto": "#FFFFFF", "fuente": "Segoe UI"},
+  "escenas": [
+    {
+      "id": "01_titulo", "tipo": "titulo", "duracion": 5,
+      "texto": "Tracer · De la obra al costo: cada sol, con fuente",
+      "logo": "tracer/ui/recursos/tracer_simbolo.svg"
+    },
+    {
+      "id": "02_escaneo_celular", "tipo": "toma", "archivo": "video/tomas/02_escaneo_celular.mp4",
+      "inicio": 0.0, "duracion": 15, "simulado": false, "etiqueta": "",
+      "fuente_toma": "celular de Miguel (grabación de pantalla con RealityScan)",
+      "subtitulos": [
+        {"desde": 0.0, "hasta": 7.0, "texto": "En obra, un celular escanea lo construido (RealityScan)."},
+        {"desde": 7.0, "hasta": 15.0, "texto": "El escaneo se exporta como malla 3D (OBJ / PLY)."}
+      ]
+    },
+    {
+      "id": "03_cargar_escaneo", "tipo": "toma", "archivo": "video/tomas/03_cargar_escaneo.mp4",
+      "inicio": 0.0, "duracion": 10, "simulado": false, "etiqueta": "",
+      "fuente_toma": "python video/grabar.py --escena 03_cargar_escaneo --malla data/escaneos/maqueta.obj",
+      "subtitulos": [
+        {"desde": 0.0, "hasta": 5.0, "texto": "Tracer lo alinea con el modelo BIM usando 4 puntos de control."},
+        {"desde": 5.0, "hasta": 10.0, "texto": "La escala 1:50 de la maqueta se recupera sola."}
+      ],
+      "plan_b": "Si la malla real no alinea: omitir esta escena y alargar la 04 (escaneo sintético)."
+    },
+    {
+      "id": "04_tracer_escaneo", "tipo": "toma", "archivo": "video/tomas/04_tracer_escaneo.mp4",
+      "inicio": 1.0, "duracion": 20, "simulado": true, "etiqueta": "Escaneo sintético (simulado desde el IFC)",
+      "fuente_toma": "python video/grabar.py --escena 04_tracer_escaneo",
+      "subtitulos": [
+        {"desde": 0.0, "hasta": 6.0, "texto": "Cada punto se compara con el IFC: verde dentro de ±3 cm, rojo fuera."},
+        {"desde": 6.0, "hasta": 12.0, "texto": "Tracer detecta que se construyó la ventana V-2 ancha."},
+        {"desde": 12.0, "hasta": 20.0, "texto": "El motor de costos valoriza el cambio partida por partida."}
+      ],
+      "nota": "Con escaneo real: 'simulado': false, 'etiqueta': '' y grabar con --malla."
+    },
+    {
+      "id": "05_camara", "tipo": "toma", "archivo": "video/tomas/05_camara.mp4",
+      "inicio": 2.0, "duracion": 10, "simulado": true, "etiqueta": "Maqueta virtual (simulada)",
+      "fuente_toma": "python video/grabar.py --escena 05_camara",
+      "subtitulos": [
+        {"desde": 0.0, "hasta": 5.0, "texto": "También en tiempo real: una cámara reconoce cada pieza por su marcador."},
+        {"desde": 5.0, "hasta": 10.0, "texto": "El costo aparece sobre la pieza que cambió."}
+      ],
+      "nota": "Con cámara real (--camara 0): 'simulado': false, 'etiqueta': ''."
+    },
+    {
+      "id": "06_trazabilidad", "tipo": "toma", "archivo": "video/tomas/06_trazabilidad.mp4",
+      "inicio": 1.0, "duracion": 10, "simulado": false, "etiqueta": "",
+      "fuente_toma": "python video/grabar.py --escena 06_trazabilidad",
+      "subtitulos": [
+        {"desde": 0.0, "hasta": 5.0, "texto": "Doble clic: de la partida al análisis de precio y a su fuente."},
+        {"desde": 5.0, "hasta": 10.0, "texto": "…y al elemento exacto del modelo IFC."}
+      ]
+    },
+    {
+      "id": "07_cierre", "tipo": "titulo", "duracion": 5,
+      "texto": "Las herramientas te dan un número. Tracer te dice qué se construyó, cuánto cuesta y de dónde sale cada sol.",
+      "logo": "tracer/ui/recursos/tracer_simbolo.svg"
+    }
+  ]
+}

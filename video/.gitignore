@@ -1,0 +1,9 @@
+# Los videos se comparten por Drive o Telegram, no por git.
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.wav
+*.mp3
+tomas/
+salida/
