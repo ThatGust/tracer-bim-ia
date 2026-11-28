@@ -13,7 +13,7 @@ import ifcopenshell.geom
 import ifcopenshell.util.element as ue
 import numpy as np
 import pyvista as pv
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
@@ -258,10 +258,14 @@ class Visor3D(QWidget):
         layout.setSpacing(0)
 
         self._plotter = QtInteractor(self, off_screen=offscreen, auto_update=False)
+        self._plotter.interactor.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._plotter.interactor.installEventFilter(self)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout.addWidget(self._plotter.interactor)
         self._plotter.set_background(FONDO_INFERIOR, top=FONDO_SUPERIOR)
 
         self._construir_escena()
+        self._configurar_navegacion()
         self._configurar_picking()
         self._ajustar_vista_inicial()
 
@@ -334,6 +338,134 @@ class Visor3D(QWidget):
             self._estilo_base[guid] = (color, opacidad)
             self._visibles[guid] = True
 
+    def _configurar_navegacion(self) -> None:
+        """Navegación arquitectónica con Z vertical fijo y desplazamiento libre (interior/exterior).
+
+        - Arrastrar izq.: girar manteniendo siempre Z arriba (sin inclinación lateral).
+        - Arrastrar der., rueda central o Shift+izq.: desplazar libremente (pan).
+        - Rueda del ratón / WASD / flechas / Q-E: avanzar y volar libremente dentro o fuera del edificio.
+        - Tecla R: volver a la vista general isométrica.
+        """
+        try:
+            self._plotter.enable_terrain_style(mouse_wheel_zooms=False, shift_pans=True)
+            style = self._plotter.iren.style if self._plotter.iren is not None else None
+            if style is not None and hasattr(style, "add_observer"):
+                def _der_presionar(_obj, _ev):
+                    if hasattr(style, "EndDolly"):
+                        style.EndDolly()
+                    if hasattr(style, "StartPan"):
+                        style.StartPan()
+
+                def _der_soltar(_obj, _ev):
+                    if hasattr(style, "EndPan"):
+                        style.EndPan()
+
+                style.add_observer("RightButtonPressEvent", _der_presionar)
+                style.add_observer("RightButtonReleaseEvent", _der_soltar)
+        except Exception:
+            pass
+
+        try:
+            self._plotter.add_text(
+                "Izq.: girar (Z fijo) · Der./Shift: desplazar · Rueda/WASD/QE: volar · R: centrar",
+                position="lower_right",
+                font_size=8,
+                color="#4A5A70",
+                name="__ayuda_navegacion__",
+            )
+        except Exception:
+            pass
+
+    def _paso_vuelo(self) -> float:
+        """Paso de desplazamiento en metros proporcional al tamaño del modelo."""
+        if not self._mallas:
+            return 1.0
+        try:
+            b = self._plotter.bounds
+            diag = float(np.linalg.norm([b[1] - b[0], b[3] - b[2], b[5] - b[4]]))
+            if np.isfinite(diag) and diag > 0:
+                return float(np.clip(diag * 0.045, 0.5, 2.5))
+        except Exception:
+            pass
+        return 1.2
+
+    def mover_camara(self, adelante: float = 0.0, derecha: float = 0.0, arriba: float = 0.0) -> None:
+        """Desplaza cámara y punto focal juntos para recorrer libremente el exterior o interior."""
+        if self._cerrado:
+            return
+        try:
+            camara = self._plotter.camera
+            pos = np.array(camara.position, dtype=np.float64)
+            foco = np.array(camara.focal_point, dtype=np.float64)
+            frente = foco - pos
+            norma_f = float(np.linalg.norm(frente))
+            frente = (frente / norma_f) if norma_f > 1e-9 else np.array([0.0, 1.0, 0.0])
+
+            z_arriba = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+            lado = np.cross(frente, z_arriba)
+            norma_l = float(np.linalg.norm(lado))
+            lado = (lado / norma_l) if norma_l > 1e-9 else np.array([1.0, 0.0, 0.0])
+
+            delta = frente * float(adelante) + lado * float(derecha) + z_arriba * float(arriba)
+            camara.position = tuple((pos + delta).tolist())
+            camara.focal_point = tuple((foco + delta).tolist())
+            camara.up = (0.0, 0.0, 1.0)
+            self._plotter.reset_camera_clipping_range()
+        except Exception:
+            return
+        self._renderizar()
+
+    def _procesar_tecla_navegacion(self, evento: QKeyEvent) -> bool:
+        tecla = evento.key()
+        paso = self._paso_vuelo()
+        if evento.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            paso *= 2.5
+        if tecla in (Qt.Key.Key_W, Qt.Key.Key_Up):
+            self.mover_camara(adelante=paso)
+            return True
+        if tecla in (Qt.Key.Key_S, Qt.Key.Key_Down):
+            self.mover_camara(adelante=-paso)
+            return True
+        if tecla in (Qt.Key.Key_D, Qt.Key.Key_Right):
+            self.mover_camara(derecha=paso)
+            return True
+        if tecla in (Qt.Key.Key_A, Qt.Key.Key_Left):
+            self.mover_camara(derecha=-paso)
+            return True
+        if tecla in (Qt.Key.Key_E, Qt.Key.Key_PageUp):
+            self.mover_camara(arriba=paso)
+            return True
+        if tecla in (Qt.Key.Key_Q, Qt.Key.Key_PageDown):
+            self.mover_camara(arriba=-paso)
+            return True
+        if tecla == Qt.Key.Key_R:
+            self._ajustar_vista_inicial()
+            return True
+        return False
+
+    def eventFilter(self, obj, evento) -> bool:
+        if obj is self._plotter.interactor:
+            tipo = evento.type()
+            if tipo == QEvent.Type.MouseButtonPress:
+                self._plotter.interactor.setFocus()
+            elif tipo == QEvent.Type.Wheel:
+                delta_y = evento.angleDelta().y()
+                if delta_y:
+                    paso = self._paso_vuelo() * (delta_y / 120.0)
+                    self.mover_camara(adelante=paso)
+                    evento.accept()
+                    return True
+            elif tipo == QEvent.Type.KeyPress and self._procesar_tecla_navegacion(evento):
+                evento.accept()
+                return True
+        return super().eventFilter(obj, evento)
+
+    def keyPressEvent(self, evento: QKeyEvent) -> None:
+        if self._procesar_tecla_navegacion(evento):
+            evento.accept()
+            return
+        super().keyPressEvent(evento)
+
     def _configurar_picking(self) -> None:
         try:
             self._plotter.enable_mesh_picking(
@@ -364,6 +496,7 @@ class Visor3D(QWidget):
             return
         try:
             self._plotter.view_isometric()
+            self._plotter.camera.up = (0.0, 0.0, 1.0)
             self._plotter.reset_camera()
         except Exception:
             pass

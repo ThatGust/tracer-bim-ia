@@ -11,6 +11,8 @@ os.environ.setdefault("PYVISTA_OFF_SCREEN", "true")
 import numpy as np
 import pytest
 import pyvista as pv
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tracer.visor import mallas_desafio
@@ -212,6 +214,43 @@ def test_visor3d_desde_mallas_resaltar_obra_y_actualizar():
         visor.actualizar_mallas(mallas_desafio(v02))
         assert np.allclose(visor._mallas["C-N1-A1"].bounds, [0.025, 0.475, 0.025, 0.475, 0.0, 2.75], atol=1e-6)
         assert visor._resaltados.get("C-N1-A1") == "obra"
+    finally:
+        visor.close()
+        app.processEvents()
+
+
+def test_visor3d_navegacion_libre_con_z_fijo():
+    app = QApplication.instance() or QApplication([])
+    visor = Visor3D.desde_mallas(mallas_desafio(_muestra_v01()))
+    try:
+        # Estilo terreno (Z vertical fijo) activo cuando el interactor es interactivo.
+        if visor._plotter.iren is not None:
+            assert "Terrain" in type(visor._plotter.iren.style).__name__
+
+        pos0 = np.array(visor._plotter.camera.position, dtype=np.float64)
+        foco0 = np.array(visor._plotter.camera.focal_point, dtype=np.float64)
+        vec0 = foco0 - pos0
+
+        # mover_camara traslada cámara y punto focal juntos (sin anclarse al centro) y mantiene Z arriba.
+        visor.mover_camara(adelante=2.0, derecha=1.0, arriba=1.5)
+        pos1 = np.array(visor._plotter.camera.position, dtype=np.float64)
+        foco1 = np.array(visor._plotter.camera.focal_point, dtype=np.float64)
+        assert np.allclose(foco1 - pos1, vec0, atol=1e-5)
+        assert not np.allclose(foco1, foco0, atol=1e-3)
+        assert np.allclose(visor._plotter.camera.up, (0.0, 0.0, 1.0), atol=1e-6)
+
+        # Teclas WASD/QE desplazan libremente sin cerrar el visor (E/Q no disparan salida de VTK).
+        z_antes = visor._plotter.camera.position[2]
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_E)
+        assert not visor._cerrado
+        assert visor._plotter.camera.position[2] > z_antes
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_Q)
+        assert not visor._cerrado
+        assert np.isclose(visor._plotter.camera.position[2], z_antes, atol=1e-5)
+
+        # R vuelve a centrar la vista general.
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_R)
+        assert np.allclose(visor._plotter.camera.up, (0.0, 0.0, 1.0), atol=1e-6)
     finally:
         visor.close()
         app.processEvents()
