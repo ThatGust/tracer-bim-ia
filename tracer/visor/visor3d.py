@@ -29,6 +29,14 @@ COLORES_RESALTADO: dict[str, str] = {
     "obra": "#0369A1",       # cian
 }
 
+# Colores semánticos de la nube de puntos del escaneo (D-13).
+COLOR_ESCANEO_OK = "#1E6B3A"        # verde: dentro de tolerancia
+COLOR_ESCANEO_FUERA = "#B42318"     # rojo: fuera de tolerancia
+COLOR_ESCANEO_SIN_DATO = "#64748B"  # gris: sin distancia asociada
+
+NOMBRE_ACTOR_ESCANEO = "__escaneo__"
+NOMBRE_LEYENDA_ESCANEO = "__leyenda_escaneo__"
+
 # Colores base (hex, opacidad) por clase IFC.
 ESTILO_CLASE: dict[str, tuple[str, float]] = {
     "IfcWall": ("#D9A791", 1.0),
@@ -148,6 +156,46 @@ def _es_offscreen() -> bool:
     )
 
 
+def _rgb_u8(color_hex: str) -> np.ndarray:
+    return np.asarray(pv.Color(color_hex).int_rgb, dtype=np.uint8)
+
+
+def colorear_puntos_escaneo(
+    n_puntos: int,
+    distancias: np.ndarray | None,
+    tolerancia: float,
+) -> np.ndarray:
+    """Asigna RGB uint8 (n×3) a cada punto: verde en tolerancia, rojo fuera, gris sin dato."""
+    rgb_gris = _rgb_u8(COLOR_ESCANEO_SIN_DATO)
+    colores = np.tile(rgb_gris, (n_puntos, 1))
+    if n_puntos == 0 or distancias is None:
+        return colores
+
+    valores = np.asarray(distancias, dtype=np.float64).ravel()
+    if valores.size != n_puntos:
+        raise ValueError(
+            f"La cantidad de distancias ({valores.size}) no coincide con los puntos ({n_puntos})."
+        )
+
+    tol = abs(float(tolerancia))
+    validos = np.isfinite(valores)
+    dentro = validos & (np.abs(valores) <= tol)
+    fuera = validos & ~dentro
+
+    colores[dentro] = _rgb_u8(COLOR_ESCANEO_OK)
+    colores[fuera] = _rgb_u8(COLOR_ESCANEO_FUERA)
+    return colores
+
+
+def _texto_leyenda_escaneo(tolerancia: float) -> str:
+    cm = abs(float(tolerancia)) * 100.0
+    if abs(cm - round(cm)) < 1e-6:
+        valor = str(int(round(cm)))
+    else:
+        valor = f"{cm:.2f}".rstrip("0").rstrip(".")
+    return f"Escaneo · tolerancia ±{valor} cm"
+
+
 class Visor3D(QWidget):
     """Widget Qt que renderiza un modelo IFC en 3D y permite filtrar variantes y resaltar por GlobalId."""
 
@@ -167,6 +215,10 @@ class Visor3D(QWidget):
         self._resaltados: dict[str, str] = {}
         self._visibles: dict[str, bool] = {}
         self._estado_ranuras: dict[str, str] = {}
+        self._actor_escaneo: object | None = None
+        self._actor_leyenda_escaneo: object | None = None
+        self._nube_escaneo: pv.PolyData | None = None
+        self._leyenda_escaneo_texto: str = ""
         self._cerrado = False
 
         layout = QVBoxLayout(self)
@@ -346,6 +398,87 @@ class Visor3D(QWidget):
             self._plotter.reset_camera_clipping_range()
         except Exception:
             pass
+        self._renderizar()
+
+    @property
+    def escaneo_visible(self) -> bool:
+        """Indica si hay una nube de escaneo actualmente mostrada sobre el modelo."""
+        return self._actor_escaneo is not None
+
+    def _limpiar_escaneo(self) -> None:
+        if self._actor_escaneo is not None:
+            try:
+                self._plotter.remove_actor(self._actor_escaneo, render=False)
+            except Exception:
+                pass
+            self._actor_escaneo = None
+        if self._actor_leyenda_escaneo is not None:
+            try:
+                self._plotter.remove_actor(self._actor_leyenda_escaneo, render=False)
+            except Exception:
+                pass
+            self._actor_leyenda_escaneo = None
+        self._nube_escaneo = None
+        self._leyenda_escaneo_texto = ""
+
+    def mostrar_escaneo(
+        self,
+        puntos: pv.PolyData,
+        distancias: np.ndarray | None = None,
+        tolerancia: float = 0.03,
+    ) -> None:
+        """Dibuja la nube de escaneo alineada encima del modelo IFC y su leyenda de tolerancia.
+
+        Colores por punto:
+        - Verde (#1E6B3A): |distancia| <= tolerancia
+        - Rojo (#B42318): |distancia| > tolerancia
+        - Gris (#64748B): sin dato (distancias is None o valor no finito)
+        """
+        self._limpiar_escaneo()
+
+        coords = np.asarray(puntos.points, dtype=np.float64)
+        n_puntos = coords.shape[0]
+        if n_puntos == 0:
+            self._renderizar()
+            return
+
+        colores = colorear_puntos_escaneo(n_puntos, distancias, tolerancia)
+        nube = pv.PolyData(coords.copy())
+        nube.point_data["escaneo_rgb"] = colores
+
+        actor = self._plotter.add_points(
+            nube,
+            name=NOMBRE_ACTOR_ESCANEO,
+            scalars="escaneo_rgb",
+            rgb=True,
+            point_size=5.0,
+            render_points_as_spheres=False,
+            reset_camera=False,
+            pickable=False,
+        )
+        if hasattr(actor, "SetPickable"):
+            actor.SetPickable(False)
+
+        self._nube_escaneo = nube
+        self._actor_escaneo = actor
+        self._leyenda_escaneo_texto = _texto_leyenda_escaneo(tolerancia)
+
+        try:
+            self._actor_leyenda_escaneo = self._plotter.add_text(
+                self._leyenda_escaneo_texto,
+                position="lower_left",
+                font_size=9,
+                color="#13233A",
+                name=NOMBRE_LEYENDA_ESCANEO,
+            )
+        except Exception:
+            self._actor_leyenda_escaneo = None
+
+        self._renderizar()
+
+    def ocultar_escaneo(self) -> None:
+        """Elimina la nube de escaneo y su leyenda del visor."""
+        self._limpiar_escaneo()
         self._renderizar()
 
     def closeEvent(self, evento) -> None:
