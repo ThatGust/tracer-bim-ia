@@ -75,7 +75,7 @@ def test_video_con_motor_crea_una_sola_version(video, motor):
 
 def test_captura_reproduce_archivo_y_para_al_final(tmp_path, motor, monkeypatch):
     ruta = simulador.generar_video(tmp_path / "corto.mp4", CFG, segundos=1.5, fps=20,
-                                   guion=lambda t: ({"R1": "ancha", "R2": "ceramico"}, set()))
+                                   guion=lambda t, cfg: ({"R1": "ancha", "R2": "ceramico"}, set()))
     monkeypatch.setenv("TRACER_CAMARA", str(ruta))
     cap = Captura(motor)  # como la app: sin índice, toma TRACER_CAMARA
     assert cap.fuente == str(ruta) and cap.archivo
