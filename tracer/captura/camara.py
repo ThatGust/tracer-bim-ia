@@ -1,6 +1,7 @@
 """Captura: la cámara mira la maqueta y avisa al núcleo cuando cambia una pieza (D-09).
 
-    cap = Captura(motor, indice_camara=0)    # 0, 1… o URL de cámara IP (celular)
+    cap = Captura(motor, indice_camara=0)    # 0, 1…, URL de cámara IP (celular) o archivo de video
+                                             # sin indice_camara usa la variable TRACER_CAMARA (o 0)
     cap.iniciar()                            # hilo propio
     img = cap.ultimo_cuadro()                # BGR con overlay, para que la UI lo muestre
     cap.detener()
@@ -13,11 +14,16 @@ del plan B), dibuja en ultimo_cuadro() la variación neta que da motor.comparar 
 "▲ +S/ 531.36 · Ventana V-2 ancha") sobre el marcador de la pieza que cambió durante ~8 s;
 si esa pieza no se ve, la etiqueta va arriba a la izquierda. Los montos salen SOLO del motor.
 
+Un archivo de video (p. ej. el de `python -m tracer.captura.simulador --video salida.mp4`) se
+reproduce a su velocidad real y se detiene al final, dejando el último cuadro (no se repite,
+para no crear versiones en bucle). En la app: $env:TRACER_CAMARA="salida.mp4"; python -m tracer
+
 Prueba manual: python -m tracer.captura.camara [--camara 1]
 """
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import time
@@ -65,6 +71,11 @@ def etiqueta_de_version(motor, version: Version, cfg_ranuras: dict) -> tuple[str
     return f"{inicio} · {piezas}", color, cambiadas
 
 
+def es_archivo(fuente) -> bool:
+    """True si la fuente es un archivo de video en disco (no un índice ni una URL)."""
+    return isinstance(fuente, (str, os.PathLike)) and not str(fuente).isdigit() and os.path.isfile(fuente)
+
+
 def abrir_camara(fuente: int | str, ancho: int = 1280, alto: int = 720):
     """cv2.VideoCapture para un índice (0, 1…) o una URL. En Windows DirectShow abre más rápido."""
     if isinstance(fuente, str) and fuente.isdigit():
@@ -80,12 +91,17 @@ def abrir_camara(fuente: int | str, ancho: int = 1280, alto: int = 720):
 
 
 class Captura:
-    def __init__(self, motor, indice_camara: int | str = 0, n: int = 10,
+    def __init__(self, motor, indice_camara: int | str | None = None, n: int = 10,
                  abrir: Callable[[], object] | None = None):
-        """`abrir` (opcional) devuelve un objeto tipo cv2.VideoCapture (read/release/isOpened); sirve para pruebas."""
+        """`indice_camara`: 0, 1…, URL o archivo de video; None = variable TRACER_CAMARA (o 0).
+        `abrir` (opcional) devuelve un objeto tipo cv2.VideoCapture (read/release/isOpened); sirve para pruebas."""
         self.motor = motor
         self.cfg = motor.ranuras
+        if indice_camara is None:
+            indice_camara = os.getenv("TRACER_CAMARA", "").strip() or 0
         self.fuente = indice_camara
+        self.archivo = abrir is None and es_archivo(indice_camara)
+        self.fin_video = False
         self._abrir = abrir or (lambda: abrir_camara(indice_camara))
         self._indice = deteccion.indice_marcadores(self.cfg)
         self._esquinas = deteccion.esquinas_de(self.cfg)
@@ -205,7 +221,8 @@ class Captura:
 
         espera = self.estabilizador.en_espera()
         esquinas = sum(i in marcadores for i in self._esquinas)
-        lineas = [f"CAMARA (simula escaner de obra) | esquinas {esquinas}/4 | {self.fps:.0f} fps"]
+        origen = "VIDEO (maqueta virtual)" if self.archivo else "CAMARA (simula escaner de obra)"
+        lineas = [f"{origen} | esquinas {esquinas}/4 | {self.fps:.0f} fps"]
         for ranura, datos in self.cfg["ranuras"].items():
             linea = f"{ranura} {datos.get('nombre', '')}: {self.estabilizador.ranuras.get(ranura, '-')}"
             if ranura in espera:
@@ -232,6 +249,8 @@ class Captura:
     def _bucle(self) -> None:
         video = None
         cuadros, t0 = 0, time.monotonic()
+        periodo, siguiente = 0.0, 0.0  # ritmo de reproducción para archivos de video
+        self.fin_video = False
         while not self._parar.is_set():
             if video is None:
                 try:
@@ -247,8 +266,19 @@ class Captura:
                     self._parar.wait(2)
                     continue
                 self.conectada, self.error = True, None
+                if self.archivo:
+                    fps_video = video.get(cv2.CAP_PROP_FPS) or 0
+                    periodo = 1 / fps_video if 1 <= fps_video <= 120 else 1 / 20
+                    siguiente = time.monotonic()
+            if periodo:  # archivo: no ir más rápido que el video
+                self._parar.wait(max(0.0, siguiente - time.monotonic()))
+                siguiente = max(siguiente + periodo, time.monotonic() - periodo)
             ok, cuadro = video.read()
             if not ok or cuadro is None:
+                if self.archivo:  # fin del video: se queda el último cuadro, sin repetir
+                    log.info("Fin del video %r", self.fuente)
+                    self.fin_video = True
+                    break
                 log.warning("Se perdió la cámara %r; reintentando", self.fuente)
                 video.release()
                 video, self.conectada = None, False
