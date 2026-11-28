@@ -1,8 +1,16 @@
 {
-  "_nota": "Tabla ranura → variante → marcador ArUco. Abraham la completa con los GlobalId de su IFC; en el IFC cada variante lleva el Pset Tracer_Variante (Ranura, Variante, Marcador). Marcadores de esquina: IDs 0–3 (4 cm). Piezas: IDs 10+ (2 cm). Diccionario ArUco: DICT_4X4_50.",
+  "_nota": "Ranuras del Desafío 3 (08_Modificaciones_del_Proyecto.xlsx): cada cambio V01→V02 que se ve en la maqueta es una ranura con dos variantes, v01 y v02, y cada variante tiene un marcador ArUco único (DICT_4X4_50). Esquinas de la base: IDs 0–3 (4 cm). Piezas: IDs 10–19 (2 cm). El acero (S/ 6.50→7.20 por kg) no es una pieza: es un parámetro de precios. 'descripciones' es opcional y solo sirve para mostrar.",
   "esquinas": [0, 1, 2, 3],
   "ranuras": {
-    "R1": {"nombre": "Ventana V-2 (sala)", "variantes": {"normal": 12, "ancha": 13}},
-    "R2": {"nombre": "Piso de sala y dormitorios", "variantes": {"vinilico": 14, "ceramico": 15}}
+    "R1": {"nombre": "Ventana W01 (16 dptos)", "variantes": {"v01": 10, "v02": 11},
+           "descripciones": {"v01": "1.50×1.20 m", "v02": "1.80×1.50 m"}},
+    "R2": {"nombre": "Piso P01 sala-comedor (16 dptos)", "variantes": {"v01": 12, "v02": 13},
+           "descripciones": {"v01": "cerámico ARQ-006", "v02": "porcelanato ARQ-007"}},
+    "R3": {"nombre": "Columnas (todas)", "variantes": {"v01": 14, "v02": 15},
+           "descripciones": {"v01": "0.40×0.40 m", "v02": "0.45×0.45 m"}},
+    "R4": {"nombre": "Losas (todas)", "variantes": {"v01": 16, "v02": 17},
+           "descripciones": {"v01": "e = 0.20 m", "v02": "e = 0.25 m"}},
+    "R5": {"nombre": "Tomacorrientes por dpto.", "variantes": {"v01": 18, "v02": 19},
+           "descripciones": {"v01": "8 puntos", "v02": "12 puntos"}}
   }
 }
