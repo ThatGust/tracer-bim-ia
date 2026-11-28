@@ -323,6 +323,9 @@ class VentanaPrincipal(QMainWindow):
         if self.visor is not None:
             estado = next(v.ranuras for v in self.motor.versiones if v.version == version)
             self.visor.mostrar_estado(estado)
+            # Integración: lo que difiere del contrato se ve en cian (AGENTS.md §5, "según lo construido")
+            cambiados = sorted({g for d in self.diferencias.values() for g in d.guids})
+            self.visor.resaltar(cambiados, "obra" if cambiados else "limpiar")
 
     def _abrir_informe(self):
         if self.informe is None:
