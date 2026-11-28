@@ -23,6 +23,7 @@ Tracer: app de escritorio (Python + PySide6) que lee un IFC, metra, presupuesta 
 | `captura/…` | Claude de Miguel | `tracer/captura/`, `tests/test_captura*`, `data/marcadores/` |
 | `visor/…` | Antigravity de Miguel | `tracer/visor/`, `tests/test_visor*` |
 | `escaneo/…` | Claude de Miguel (D-13) | `tracer/escaneo/`, `tests/test_escaneo*`, `data/escaneos/` |
+| `desafio/…` | Claude de Miguel (importador del Desafío 3 oficial) | `tracer/desafio/`, `tests/test_desafio*`, `docs/desafio3/` (los datos oficiales NO se suben: `data/desafio3/` está en .gitignore) |
 | `video/…` | Claude y Antigravity de Miguel (video de demostración) | `video/` (guion, scripts de grabación y edición; los .mp4 NO se suben) |
 
 Encargo detallado de cada uno: `docs/encargos/`.
