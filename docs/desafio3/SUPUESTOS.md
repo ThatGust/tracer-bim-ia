@@ -41,3 +41,8 @@ Para cada registro: duplicado (mismo id y partida), código nulo o inexistente, 
 
 ## Tolerancia para el contraste de Precisión
 Diferencia por partida ≤ S/ 0.01 entre Tracer y el cálculo independiente; cualquier diferencia mayor se explica (supuesto distinto) o se corrige.
+
+## Convenciones añadidas tras el contraste (28 nov)
+- Contraste de precisión: 68 parciales (34 partidas × V01/V02) idénticos entre Tracer y el cálculo independiente (diferencia máxima S/ 0.00).
+- Atribución por cambio: dos métodos válidos que suman lo mismo. Tracer: efecto aislado de cada cambio + línea "interacción". Cálculo independiente: secuencial (columnas → losas → ...), sin línea de interacción. Para el pitch se usa el secuencial porque suma exacto al ΔCD.
+- Auditoría: en un duplicado se conserva la primera ocurrencia; impacto = parcial esperado − parcial declarado (negativo = sobrecosto corregido).
