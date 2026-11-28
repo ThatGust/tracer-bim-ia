@@ -308,6 +308,40 @@ def test_visor3d_navegacion_libre_con_z_fijo():
 
         QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_F)
         assert visor.fase_actual == "completo"
+
+        # Zoom inteligente: acerca al foco y al estar cerca (<3 m) avanza libremente sin atascarse.
+        dist_antes = float(
+            np.linalg.norm(
+                np.array(visor._plotter.camera.focal_point) - np.array(visor._plotter.camera.position)
+            )
+        )
+        visor.zoom_inteligente(2.0)
+        dist_despues = float(
+            np.linalg.norm(
+                np.array(visor._plotter.camera.focal_point) - np.array(visor._plotter.camera.position)
+            )
+        )
+        assert dist_despues < dist_antes
+
+        # Corte por nivel (tecla P) oculta la losa superior para ver el interior y R lo restaura.
+        assert visor.nivel_corte is None
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_P)
+        assert visor.nivel_corte == 1
+        assert bool(visor._actores["L-N1"].GetVisibility()) is False
+        assert bool(visor._actores["N1-D01-P01"].GetVisibility()) is True
+
+        # Vista interior (tecla I) coloca foco corto dentro del edificio a altura de ojos.
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_I)
+        dist_int = float(
+            np.linalg.norm(
+                np.array(visor._plotter.camera.focal_point) - np.array(visor._plotter.camera.position)
+            )
+        )
+        assert dist_int < 5.0
+
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_R)
+        assert visor.nivel_corte is None
+        assert bool(visor._actores["L-N1"].GetVisibility()) is True
     finally:
         visor.close()
         app.processEvents()

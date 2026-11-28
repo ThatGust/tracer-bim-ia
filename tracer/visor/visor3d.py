@@ -268,6 +268,7 @@ class Visor3D(QWidget):
         self._visibles: dict[str, bool] = {}
         self._estado_ranuras: dict[str, str] = {}
         self._fase_actual: str = "completo"
+        self._nivel_corte: int | None = None
         self._actor_base_suelo: object | None = None
         self._actor_etiqueta_fase: object | None = None
         self._actor_escaneo: object | None = None
@@ -404,7 +405,7 @@ class Visor3D(QWidget):
             self._estilo_base[guid] = (color, opacidad)
             self._visibles[guid] = True
 
-        if self._fase_actual != "completo":
+        if self._fase_actual != "completo" or self._nivel_corte is not None:
             self._aplicar_fase_escena()
 
     def _configurar_navegacion(self) -> None:
@@ -436,7 +437,7 @@ class Visor3D(QWidget):
 
         try:
             self._plotter.add_text(
-                "Izq.: girar (Z fijo) · Der./Shift: desplazar · Rueda/WASD/QE: volar · F: fases · R: centrar",
+                "Izq.: girar · Der.: mover · Rueda: zoom/entrar · WASD/QE: volar · P: corte piso · I: interior · F: fases · R: centrar",
                 position="lower_right",
                 font_size=8,
                 color="#4A5A70",
@@ -450,10 +451,26 @@ class Visor3D(QWidget):
         """Fase constructiva activa: 'completo', 'gris', 'rojo' o 'blanco'."""
         return self._fase_actual
 
+    @property
+    def nivel_corte(self) -> int | None:
+        """Nivel activo del corte en planta (1..N), o None si se ven todos los pisos."""
+        return self._nivel_corte
+
+    def _total_niveles(self) -> int:
+        if not self._mallas:
+            return 1
+        z_max = max(m.bounds[5] for m in self._mallas.values())
+        return max(1, int(round(z_max / 3.0)))
+
     def _visibilidad_por_fase(self, guid: str) -> bool:
         meta = self._metadatos.get(guid)
         if meta is not None and meta.ranura is not None and meta.ranura in self._estado_ranuras:
             if meta.variante != self._estado_ranuras[meta.ranura]:
+                return False
+        if self._nivel_corte is not None:
+            malla = self._mallas.get(guid)
+            z_limite = self._nivel_corte * 3.0 - 0.45
+            if malla is not None and malla.bounds[4] >= z_limite:
                 return False
         clase = meta.clase if meta is not None else ""
         if self._fase_actual == "gris":
@@ -477,13 +494,20 @@ class Visor3D(QWidget):
             else:
                 self._aplicar_estilo_actor(guid, color_base, opacidad, AMBIENTE_BASE)
 
+        partes_estado: list[str] = []
+        if self._fase_actual != "completo":
+            partes_estado.append(ETIQUETA_FASE[self._fase_actual])
+        if self._nivel_corte is not None:
+            partes_estado.append(f"Corte interior: Nivel {self._nivel_corte} (P para cambiar)")
+        texto_estado = "  |  ".join(partes_estado)
+
         try:
             if self._actor_etiqueta_fase is not None:
                 self._plotter.remove_actor(self._actor_etiqueta_fase, render=False)
                 self._actor_etiqueta_fase = None
-            if self._fase_actual != "completo":
+            if texto_estado:
                 self._actor_etiqueta_fase = self._plotter.add_text(
-                    ETIQUETA_FASE[self._fase_actual],
+                    texto_estado,
                     position="upper_left",
                     font_size=9,
                     color="#13233A",
@@ -506,18 +530,105 @@ class Visor3D(QWidget):
         self.mostrar_fase(FASES_CONSTRUCTIVAS[idx])
         return self._fase_actual
 
-    def _paso_vuelo(self) -> float:
-        """Paso de desplazamiento en metros proporcional al tamaño del modelo."""
-        if not self._mallas:
-            return 1.0
+    def cortar_nivel(self, nivel: int | None) -> None:
+        """Aplica un corte horizontal por piso para ver interiores sin techo/niveles superiores."""
+        if nivel is not None and nivel < 1:
+            raise ValueError("El nivel de corte debe ser >= 1 o None.")
+        self._nivel_corte = nivel
+        self._aplicar_fase_escena()
+        self._renderizar()
+
+    def alternar_corte_nivel(self) -> int | None:
+        """Cicla Todos → Nivel 1 → Nivel 2 → ... → Todos para inspeccionar interiores."""
+        total = self._total_niveles()
+        if self._nivel_corte is None:
+            siguiente: int | None = 1
+        elif self._nivel_corte < total:
+            siguiente = self._nivel_corte + 1
+        else:
+            siguiente = None
+        self.cortar_nivel(siguiente)
+        return siguiente
+
+    def entrar_interior(self, nivel: int | None = None) -> None:
+        """Sitúa la cámara a altura de ojos dentro del pasadizo central con foco corto para girar cómodo."""
+        if self._cerrado or not self._mallas:
+            return
         try:
-            b = self._plotter.bounds
-            diag = float(np.linalg.norm([b[1] - b[0], b[3] - b[2], b[5] - b[4]]))
-            if np.isfinite(diag) and diag > 0:
-                return float(np.clip(diag * 0.045, 0.5, 2.5))
+            xs, ys, zs = [], [], []
+            for m in self._mallas.values():
+                b = m.bounds
+                xs.extend((b[0], b[1]))
+                ys.extend((b[2], b[3]))
+                zs.append(b[4])
+            cx = (min(xs) + max(xs)) / 2.0
+            ymin = min(ys)
+            n = nivel if nivel is not None else (self._nivel_corte or 1)
+            z_ojo = min(zs) + (n - 1) * 3.0 + 1.60
+            camara = self._plotter.camera
+            camara.position = (cx, ymin + 0.9, z_ojo)
+            camara.focal_point = (cx, ymin + 4.4, z_ojo - 0.1)
+            camara.up = (0.0, 0.0, 1.0)
+            self._ajustar_clipping()
+        except Exception:
+            return
+        self._renderizar()
+
+    def _ajustar_clipping(self) -> None:
+        """Mantiene un plano cercano corto (0.05 m) para que los muros interiores no se recorten al acercarse."""
+        try:
+            self._plotter.reset_camera_clipping_range()
+            camara = self._plotter.camera
+            cerca, lejos = camara.clipping_range
+            camara.clipping_range = (min(cerca, 0.05), max(lejos, 160.0))
         except Exception:
             pass
-        return 1.2
+
+    def _paso_vuelo(self) -> float:
+        """Paso fino de desplazamiento (en metros) cómodo tanto en exteriores como dentro de cuartos."""
+        if not self._mallas:
+            return 0.65
+        try:
+            camara = self._plotter.camera
+            dist = float(np.linalg.norm(np.array(camara.focal_point) - np.array(camara.position)))
+            if np.isfinite(dist) and dist > 0:
+                return float(np.clip(dist * 0.08, 0.45, 1.5))
+        except Exception:
+            pass
+        return 0.65
+
+    def zoom_inteligente(self, pasos: float) -> None:
+        """Zoom proporcional controlado: acerca suavemente al foco y al estar cerca (<3 m) entra al interior."""
+        if self._cerrado or not pasos:
+            return
+        try:
+            camara = self._plotter.camera
+            pos = np.array(camara.position, dtype=np.float64)
+            foco = np.array(camara.focal_point, dtype=np.float64)
+            vec = foco - pos
+            dist = float(np.linalg.norm(vec))
+            if dist <= 1e-9:
+                vec = np.array([0.0, 1.0, 0.0])
+                dist = 1.0
+            frente = vec / dist
+
+            if pasos > 0:
+                if dist > 3.0:
+                    nueva_dist = max(2.5, dist * (0.86 ** pasos))
+                    camara.position = tuple((foco - frente * nueva_dist).tolist())
+                else:
+                    avance = 0.55 * pasos
+                    camara.position = tuple((pos + frente * avance).tolist())
+                    camara.focal_point = tuple((foco + frente * avance).tolist())
+            else:
+                nueva_dist = min(220.0, max(dist + 0.55, dist * ((1.0 / 0.86) ** (-pasos))))
+                camara.position = tuple((foco - frente * nueva_dist).tolist())
+
+            camara.up = (0.0, 0.0, 1.0)
+            self._ajustar_clipping()
+        except Exception:
+            return
+        self._renderizar()
 
     def mover_camara(self, adelante: float = 0.0, derecha: float = 0.0, arriba: float = 0.0) -> None:
         """Desplaza cámara y punto focal juntos para recorrer libremente el exterior o interior."""
@@ -540,7 +651,7 @@ class Visor3D(QWidget):
             camara.position = tuple((pos + delta).tolist())
             camara.focal_point = tuple((foco + delta).tolist())
             camara.up = (0.0, 0.0, 1.0)
-            self._plotter.reset_camera_clipping_range()
+            self._ajustar_clipping()
         except Exception:
             return
         self._renderizar()
@@ -549,7 +660,7 @@ class Visor3D(QWidget):
         tecla = evento.key()
         paso = self._paso_vuelo()
         if evento.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            paso *= 2.5
+            paso *= 2.8
         if tecla in (Qt.Key.Key_W, Qt.Key.Key_Up):
             self.mover_camara(adelante=paso)
             return True
@@ -568,10 +679,18 @@ class Visor3D(QWidget):
         if tecla in (Qt.Key.Key_Q, Qt.Key.Key_PageDown):
             self.mover_camara(arriba=-paso)
             return True
+        if tecla == Qt.Key.Key_P:
+            self.alternar_corte_nivel()
+            return True
+        if tecla == Qt.Key.Key_I:
+            self.entrar_interior()
+            return True
         if tecla == Qt.Key.Key_F:
             self.alternar_fase()
             return True
         if tecla == Qt.Key.Key_R:
+            if self._nivel_corte is not None:
+                self.cortar_nivel(None)
             self._ajustar_vista_inicial()
             return True
         return False
@@ -584,8 +703,7 @@ class Visor3D(QWidget):
             elif tipo == QEvent.Type.Wheel:
                 delta_y = evento.angleDelta().y()
                 if delta_y:
-                    paso = self._paso_vuelo() * (delta_y / 120.0)
-                    self.mover_camara(adelante=paso)
+                    self.zoom_inteligente(delta_y / 120.0)
                     evento.accept()
                     return True
             elif tipo == QEvent.Type.KeyPress and self._procesar_tecla_navegacion(evento):
