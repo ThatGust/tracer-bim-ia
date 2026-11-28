@@ -1,0 +1,268 @@
+"""Captura: la cámara mira la maqueta y avisa al núcleo cuando cambia una pieza (D-09).
+
+    cap = Captura(motor, indice_camara=0)    # 0, 1… o URL de cámara IP (celular)
+    cap.iniciar()                            # hilo propio
+    img = cap.ultimo_cuadro()                # BGR con overlay, para que la UI lo muestre
+    cap.mostrar_etiqueta("R1", "▲ +S/ 531.36 · V-2")   # AR nivel 1 (el texto lo da la UI)
+    cap.detener()
+
+Única salida hacia el núcleo: motor.aplicar_ranuras(EventoRanuras(ranuras, piezas, "camara")).
+Sin Qt: `motor.suscribir` avisa desde ESTE hilo; en Qt reenvía con una señal.
+
+Prueba manual: python -m tracer.captura.camara [--camara 1]
+"""
+from __future__ import annotations
+
+import logging
+import sys
+import threading
+import time
+from collections.abc import Callable
+
+import cv2
+import numpy as np
+
+from tracer.captura import deteccion, overlay
+from tracer.captura.estabilizador import Estabilizador
+from tracer.contratos import EventoRanuras, Version
+
+log = logging.getLogger(__name__)
+
+
+def abrir_camara(fuente: int | str, ancho: int = 1280, alto: int = 720):
+    """cv2.VideoCapture para un índice (0, 1…) o una URL. En Windows DirectShow abre más rápido."""
+    if isinstance(fuente, str) and fuente.isdigit():
+        fuente = int(fuente)
+    if isinstance(fuente, int):
+        cap = cv2.VideoCapture(fuente, cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, ancho)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, alto)
+    else:
+        cap = cv2.VideoCapture(fuente)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap
+
+
+class Captura:
+    def __init__(self, motor, indice_camara: int | str = 0, n: int = 10,
+                 abrir: Callable[[], object] | None = None):
+        """`abrir` (opcional) devuelve un objeto tipo cv2.VideoCapture (read/release/isOpened); sirve para pruebas."""
+        self.motor = motor
+        self.cfg = motor.ranuras
+        self.fuente = indice_camara
+        self._abrir = abrir or (lambda: abrir_camara(indice_camara))
+        self._indice = deteccion.indice_marcadores(self.cfg)
+        self._esquinas = deteccion.esquinas_de(self.cfg)
+        versiones = motor.versiones
+        actual = versiones[-1] if versiones else None
+        # Parte del estado actual del motor: si la maqueta ya coincide, no se crea versión.
+        self.estabilizador = Estabilizador(n, actual.ranuras if actual else None, actual.piezas if actual else None)
+
+        self._candado = threading.Lock()
+        self._parar = threading.Event()
+        self._hilo: threading.Thread | None = None
+        self._cuadro: np.ndarray | None = None
+        self._homografia: np.ndarray | None = None   # última base buena (si una mano tapa una esquina)
+        self._centros: dict[str, tuple[int, int]] = {}  # ranura -> último centro visto (para la etiqueta)
+        self._etiquetas: dict[str, tuple[str, tuple, float]] = {}  # ranura -> (texto, color, vence)
+        self.conectada = False
+        self.fps = 0.0
+        self.error: str | None = None
+        self.ultima_version: Version | None = None
+
+    # --- ciclo de vida ---
+    def iniciar(self) -> "Captura":
+        if self._hilo and self._hilo.is_alive():
+            return self
+        self._parar.clear()
+        self._hilo = threading.Thread(target=self._bucle, name="tracer-captura", daemon=True)
+        self._hilo.start()
+        return self
+
+    def detener(self, espera: float = 3.0) -> None:
+        self._parar.set()
+        if self._hilo:
+            self._hilo.join(espera)
+        self._hilo = None
+
+    @property
+    def activa(self) -> bool:
+        return bool(self._hilo and self._hilo.is_alive())
+
+    # --- para la UI ---
+    def ultimo_cuadro(self) -> np.ndarray | None:
+        """Último cuadro BGR con overlay (copia), o None si aún no hay cámara."""
+        with self._candado:
+            return None if self._cuadro is None else self._cuadro.copy()
+
+    def mostrar_etiqueta(self, ranura: str, texto: str, color=overlay.VERDE, segundos: float = 8.0) -> None:
+        """Etiqueta AR sobre el marcador de `ranura` durante `segundos` (texto lo da la UI/motor)."""
+        with self._candado:
+            self._etiquetas[ranura] = (texto, color, time.monotonic() + segundos)
+
+    def estado(self) -> dict:
+        """Resumen para mostrar: ranuras confirmadas, cambios en espera, cámara y errores."""
+        return {"conectada": self.conectada, "fps": round(self.fps, 1), "ranuras": self.estabilizador.ranuras,
+                "piezas": self.estabilizador.piezas, "en_espera": self.estabilizador.en_espera(),
+                "error": self.error}
+
+    # --- un cuadro (lo usa el hilo; público para pruebas o para alimentar cuadros a mano) ---
+    def procesar(self, cuadro: np.ndarray) -> Version | None:
+        marcadores = deteccion.marcadores_visibles(cuadro)
+        nueva = deteccion.homografia_base(marcadores, self._esquinas)
+        if nueva is not None:
+            self._homografia = nueva
+        detectado = deteccion.piezas_de(marcadores, self.cfg, self._homografia)
+        for ranura, (_, marcador) in detectado.items():
+            self._centros[ranura] = deteccion.centro(marcadores[marcador])
+
+        version = None
+        if self.estabilizador.actualizar(detectado):
+            evento = EventoRanuras(self.estabilizador.ranuras, self.estabilizador.piezas, "camara")
+            try:
+                version = self.motor.aplicar_ranuras(evento)
+                self.error = None
+            except Exception as e:  # un oyente de la UI que falla no debe matar la cámara
+                self.error = f"aplicar_ranuras: {e}"
+                log.exception("Fallo al aplicar ranuras %s", evento)
+            if version is not None:
+                self.ultima_version = version
+                log.info("Versión %s desde cámara: %s", version.version, version.ranuras)
+
+        lienzo = self._dibujar(cuadro, marcadores, detectado)
+        with self._candado:
+            self._cuadro = lienzo
+        return version
+
+    # --- internos ---
+    def _dibujar(self, cuadro, marcadores, detectado) -> np.ndarray:
+        lienzo = cuadro.copy()
+        if self._homografia is not None:
+            overlay.dibujar_base(lienzo, self._homografia)
+        contados = {m for _, m in detectado.values()}
+        colores = {i: overlay.AMARILLO for i in self._esquinas}
+        colores.update({m: (overlay.VERDE if m in contados else overlay.GRIS) for m in self._indice})
+        overlay.dibujar_marcadores(lienzo, marcadores, colores)
+
+        espera = self.estabilizador.en_espera()
+        esquinas = sum(i in marcadores for i in self._esquinas)
+        lineas = [f"CAMARA (simula escaner de obra) | esquinas {esquinas}/4 | {self.fps:.0f} fps"]
+        for ranura, datos in self.cfg["ranuras"].items():
+            linea = f"{ranura} {datos.get('nombre', '')}: {self.estabilizador.ranuras.get(ranura, '-')}"
+            if ranura in espera:
+                variante, cuenta = espera[ranura]
+                linea += f"  -> {variante} ({cuenta}/{self.estabilizador.n})"
+            lineas.append(linea)
+        if self.error:
+            lineas.append(f"ERROR {self.error}"[:90])
+        overlay.dibujar_panel(lienzo, lineas)
+
+        ahora = time.monotonic()
+        with self._candado:
+            self._etiquetas = {r: e for r, e in self._etiquetas.items() if e[2] > ahora}
+            etiquetas = dict(self._etiquetas)
+        for ranura, (texto, color, _) in etiquetas.items():
+            if ranura in self._centros:
+                overlay.dibujar_etiqueta(lienzo, self._centros[ranura], texto, color)
+        return lienzo
+
+    def _bucle(self) -> None:
+        video = None
+        cuadros, t0 = 0, time.monotonic()
+        while not self._parar.is_set():
+            if video is None:
+                try:
+                    video = self._abrir()
+                except Exception as e:
+                    log.warning("No se pudo abrir la cámara %r: %s", self.fuente, e)
+                    video = None
+                if video is None or not video.isOpened():
+                    if video is not None:
+                        video.release()
+                    video, self.conectada = None, False
+                    self.error = f"sin camara {self.fuente!r}; reintentando"
+                    self._parar.wait(2)
+                    continue
+                self.conectada, self.error = True, None
+            ok, cuadro = video.read()
+            if not ok or cuadro is None:
+                log.warning("Se perdió la cámara %r; reintentando", self.fuente)
+                video.release()
+                video, self.conectada = None, False
+                self._parar.wait(1)
+                continue
+            try:
+                self.procesar(cuadro)
+            except Exception as e:
+                self.error = str(e)
+                log.exception("Fallo procesando cuadro")
+            cuadros += 1
+            dt = time.monotonic() - t0
+            if dt >= 1:
+                self.fps, cuadros, t0 = cuadros / dt, 0, time.monotonic()
+        if video is not None:
+            video.release()
+        self.conectada = False
+
+
+def texto_variacion(motor, version: Version) -> tuple[str, tuple]:
+    """Texto y color de la etiqueta AR para una versión nueva (lo usaría la UI; aquí para la prueba manual)."""
+    neto = sum((d.variacion for d in motor.comparar(version.version - 1, version.version)), start=0)
+    flecha, color = ("▲", overlay.ROJO) if neto > 0 else ("▼", overlay.VERDE)
+    return f"{flecha} {'+' if neto > 0 else ''}S/ {neto:,.2f}", color
+
+
+def main() -> None:
+    import argparse
+    import tempfile
+    from pathlib import Path
+
+    from tracer.core.motor import Motor
+
+    ap = argparse.ArgumentParser(description="Prueba manual de la captura (ventana OpenCV)")
+    ap.add_argument("--camara", default="0", help="índice (0, 1…) o URL de cámara IP")
+    ap.add_argument("--n", type=int, default=10, help="cuadros seguidos para confirmar un cambio")
+    ap.add_argument("--versiones", default=None,
+                    help="versiones.jsonl a usar (por defecto uno temporal, para no tocar data/)")
+    args = ap.parse_args()
+    for flujo in (sys.stdout, sys.stderr):
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
+    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
+
+    versiones = args.versiones or Path(tempfile.mkdtemp(prefix="tracer_")) / "versiones.jsonl"
+    motor = Motor(versiones=versiones)
+    cap = Captura(motor, args.camara, n=args.n)
+
+    def al_crear(v: Version) -> None:
+        texto, color = texto_variacion(motor, v)
+        print(f"Versión {v.version} ({v.fuente}): {v.ranuras} piezas={v.piezas} · {texto}", flush=True)
+        anterior = motor.versiones[-2].ranuras if len(motor.versiones) > 1 else {}
+        for ranura, variante in v.ranuras.items():
+            if anterior.get(ranura) != variante:
+                cap.mostrar_etiqueta(ranura, f"{texto} · {ranura} {variante}", color)
+
+    motor.suscribir(al_crear)
+    print(f"Versiones en {versiones} · actual v{motor.versiones[-1].version}: {motor.versiones[-1].ranuras}")
+    print("q o Esc para salir")
+    cap.iniciar()
+    ventana = "Tracer - captura (q para salir)"
+    cv2.namedWindow(ventana, cv2.WINDOW_NORMAL)
+    try:
+        while True:
+            img = cap.ultimo_cuadro()
+            if img is None:
+                img = np.zeros((360, 640, 3), np.uint8)
+                overlay.dibujar_panel(img, [cap.error or "abriendo camara..."])
+            cv2.imshow(ventana, img)
+            if cv2.waitKey(30) & 0xFF in (ord("q"), 27):
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cap.detener()
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
