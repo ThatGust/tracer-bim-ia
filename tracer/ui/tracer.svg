@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <!-- Fuente: output/logo/concepto_a_simbolo.svg de la competencia. -->
   <title id="title">Tracer</title>
   <rect width="96" height="96" rx="14" fill="#13233A"/>
   <path fill="#FFFFFF" d="M10 12H24V30H86V44H54V63H40V44H10Z"/>

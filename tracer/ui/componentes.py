@@ -1,6 +1,6 @@
 """Estilo y presentación de datos compartidos por las pantallas."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import QHeaderView, QLabel, QTableWidget, QTableWidgetItem
 
 ESTILO = """
@@ -15,15 +15,20 @@ QLabel#ejemplo {
 QLabel#titulo { font-size: 18px; font-weight: 700; }
 QLabel#secundario { color: #4A5A70; }
 QFrame#panel { background: white; border: 1px solid #D7DFE9; border-radius: 6px; }
+QSplitter::handle { background: #D7DFE9; }
 QLabel#visor { background: #E7ECF2; color: #4A5A70; font-size: 16px; }
+QLabel#vista_camara { background: #13233A; color: white; }
+QPlainTextEdit { background: white; border: 1px solid #D7DFE9; border-radius: 4px; }
 QTableWidget, QTreeWidget {
     background: white; alternate-background-color: #F4F6F9;
     border: 0; selection-background-color: #E0EBF7; selection-color: #13233A;
 }
+QTableWidget::item:selected, QTreeWidget::item:selected { background: #E0EBF7; color: #13233A; }
 QHeaderView::section {
     background: #F4F6F9; color: #4A5A70; border: 0;
     border-bottom: 1px solid #D7DFE9; padding: 6px; font-weight: 700;
 }
+QComboBox QAbstractItemView { background: white; selection-background-color: #E0EBF7; }
 QPushButton, QComboBox {
     background: white; border: 1px solid #8292A7; border-radius: 4px;
     padding: 5px 9px;
@@ -32,7 +37,9 @@ QPushButton#principal { background: #E8A33D; border-color: #E8A33D; font-weight:
 QPushButton:hover, QComboBox:hover { border-color: #13233A; }
 QPushButton:focus, QComboBox:focus { border: 2px solid #0369A1; padding: 4px 8px; }
 QPushButton:checked { background: #E0EBF7; border-color: #0369A1; }
-QPushButton:disabled, QComboBox:disabled { color: #4A5A70; background: #E7ECF2; }
+QPushButton:disabled, QPushButton#principal:disabled, QComboBox:disabled {
+    color: #4A5A70; background: #E7ECF2; border-color: #D7DFE9;
+}
 """
 
 
@@ -41,6 +48,13 @@ def etiqueta(texto="", nombre=""):
     etiqueta.setTextFormat(Qt.TextFormat.PlainText)
     etiqueta.setObjectName(nombre)
     return etiqueta
+
+
+def reajustar_panel(widget):
+    # Qt puede conservar la geometría previa de una etiqueta al cambiar su texto.
+    distribucion = widget.parentWidget().layout()
+    distribucion.invalidate()
+    distribucion.activate()
 
 
 def crear_tabla(columnas, expandir):
@@ -63,6 +77,7 @@ def poner_fila(tabla, fila, valores, numericas=()):
         celda = QTableWidgetItem(str(valor))
         celda.setToolTip(celda.text())
         if columna in numericas:
+            celda.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
             celda.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         tabla.setItem(fila, columna, celda)
 

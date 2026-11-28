@@ -8,12 +8,13 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QMainWindow, QMessageBox,
-    QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from tracer.contratos import EventoRanuras, Version
 from tracer.core.motor import Motor
-from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila
+from tracer.ui.camara import PanelCamara
+from tracer.ui.componentes import ESTILO, crear_tabla, etiqueta, mostrar_variacion, poner_fila, reajustar_panel
 from tracer.ui.informe import InformeVariacion
 from tracer.ui.trazabilidad import Trazabilidad
 
@@ -70,17 +71,24 @@ class VentanaPrincipal(QMainWindow):
         self.cabecera.addWidget(etiqueta("DATOS DE EJEMPLO", "ejemplo"))
         self.cabecera.addStretch()
         self.selector_version = QComboBox()
+        self.selector_version.setMinimumWidth(210)
+        self.selector_version.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.selector_version.setAccessibleName("Versión del presupuesto")
         self.selector_version.currentIndexChanged.connect(self._refrescar_presupuesto)
         self.cabecera.addWidget(self.selector_version)
         self.boton_informe = QPushButton("Informe de variación")
         self.boton_informe.clicked.connect(self._abrir_informe)
         self.cabecera.addWidget(self.boton_informe)
+        self.boton_camara = QPushButton("Cámara de obra")
+        self.boton_camara.setCheckable(True)
+        self.boton_camara.toggled.connect(self._alternar_camara)
+        self.cabecera.addWidget(self.boton_camara)
         self.distribucion.addWidget(cabecera)
 
     def _crear_presupuesto(self):
         columnas = QSplitter(Qt.Orientation.Horizontal)
         columnas.setChildrenCollapsible(False)
+        columnas.setHandleWidth(4)
         self.distribucion.addWidget(columnas, 1)
 
         estructura = QFrame()
@@ -96,6 +104,7 @@ class VentanaPrincipal(QMainWindow):
             por_clase[elemento.clase].append(elemento)
         for clase, elementos in sorted(por_clase.items()):
             rama = QTreeWidgetItem(self.arbol, [f"{clase} ({len(elementos)})"])
+            rama.setToolTip(0, rama.text(0))
             for elemento in elementos:
                 hoja = QTreeWidgetItem(rama, [elemento.nombre or elemento.guid])
                 hoja.setData(0, Qt.ItemDataRole.UserRole, elemento.guid)
@@ -105,6 +114,7 @@ class VentanaPrincipal(QMainWindow):
 
         centro = QSplitter(Qt.Orientation.Vertical)
         centro.setChildrenCollapsible(False)
+        centro.setHandleWidth(4)
         columnas.addWidget(centro)
         self.visor = None
         try:
@@ -118,8 +128,11 @@ class VentanaPrincipal(QMainWindow):
             self.visor = Visor3D(str(self.motor.ruta_ifc))
             self.arbol.itemActivated.connect(self._encuadrar_elemento)
             visor = self.visor
-        visor.setMinimumHeight(140)
-        centro.addWidget(visor)
+        self.vistas = QStackedWidget()
+        self.vistas.setMinimumHeight(140)
+        self.vistas.addWidget(visor)
+        centro.addWidget(self.vistas)
+        self._crear_camara()
 
         panel = QFrame()
         panel.setObjectName("panel")
@@ -134,12 +147,39 @@ class VentanaPrincipal(QMainWindow):
         self.tabla.cellActivated.connect(self._abrir_trazabilidad_tabla)
         presupuesto.addWidget(self.tabla)
         centro.addWidget(panel)
-        centro.setSizes([310, 390])
+        centro.setSizes([235, 430])
         centro.setStretchFactor(1, 1)
 
         columnas.addWidget(self._crear_panel_propuestas())
         columnas.setSizes([194, 866, 300])
         columnas.setStretchFactor(1, 1)
+
+    def _crear_camara(self):
+        self.panel_camara = None
+        try:
+            from tracer.captura.camara import Captura
+        except ModuleNotFoundError as error:
+            if error.name != "tracer.captura.camara":
+                raise
+            self.boton_camara.setEnabled(False)
+            self.boton_camara.setToolTip("Módulo de captura pendiente")
+            return
+        self.panel_camara = PanelCamara(Captura(self.motor))
+        self.vistas.addWidget(self.panel_camara)
+
+    def _alternar_camara(self, activa):
+        if activa:
+            self.vistas.setCurrentWidget(self.panel_camara)
+            self.panel_camara.iniciar()
+        else:
+            self.panel_camara.detener()
+            self.vistas.setCurrentIndex(0)
+
+    def closeEvent(self, evento):
+        self.boton_camara.setChecked(False)
+        if self.informe is not None:
+            self.informe.close()
+        super().closeEvent(evento)
 
     def _crear_panel_propuestas(self):
         panel = QFrame()
@@ -154,6 +194,9 @@ class VentanaPrincipal(QMainWindow):
         self.resumen_propuesta = etiqueta()
         self.resumen_propuesta.setWordWrap(True)
         derecha.addWidget(self.resumen_propuesta)
+        self.advertencia_propuesta = etiqueta()
+        self.advertencia_propuesta.setStyleSheet("color: #C2410C;")
+        derecha.addWidget(self.advertencia_propuesta)
         self.detalle_propuesta = etiqueta("", "secundario")
         self.detalle_propuesta.setWordWrap(True)
         derecha.addWidget(self.detalle_propuesta)
@@ -202,7 +245,9 @@ class VentanaPrincipal(QMainWindow):
             grupo = self.grupos_ranuras[ranura]
             grupo.setExclusive(False)
             for variante, boton in botones.items():
-                boton.setChecked(variante == activas.get(ranura))
+                activa = variante == activas.get(ranura)
+                boton.setChecked(activa)
+                boton.setText(f"✓ {variante.capitalize()}" if activa else variante.capitalize())
             grupo.setExclusive(True)
 
     @Slot(object)
@@ -224,6 +269,7 @@ class VentanaPrincipal(QMainWindow):
         self.total.setStyleSheet("font-weight: 700;")
         barra.addStretch()
         self.variacion = etiqueta()
+        self.variacion.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         barra.addWidget(self.variacion)
         self.distribucion.addWidget(panel)
 
@@ -302,6 +348,7 @@ class VentanaPrincipal(QMainWindow):
 
         def encuadrar(guid):
             self.selector_version.setCurrentIndex(self.selector_version.findData(version))
+            self.boton_camara.setChecked(False)
             self.raise_()
             self.activateWindow()
             self.visor.encuadrar(guid)
@@ -321,15 +368,16 @@ class VentanaPrincipal(QMainWindow):
             etiqueta_importe.setText(f"{abreviatura} S/ {importe:,.2f}")
         antes, despues = base.costo_directo, presupuesto.costo_directo
         if despues == antes:
-            self.variacion.setText("Sin variación de costo directo")
             self.variacion.setStyleSheet("color: #4A5A70;")
+            self.variacion.setText("Sin variación de costo directo")
         else:
             signo, color = ("▲ +", "#B42318") if despues > antes else ("▼ −", "#1E6B3A")
-            self.variacion.setText(f"{signo} CD  S/ {antes:,.2f} → {despues:,.2f}")
             self.variacion.setStyleSheet(f"color: {color}; font-weight: 700;")
+            self.variacion.setText(f"{signo} CD  S/ {antes:,.2f} → {despues:,.2f}")
+        reajustar_panel(self.variacion)
 
     def _cargar_propuestas(self):
-        propuestas = self.motor.pendientes_ia()
+        propuestas = sorted(self.motor.pendientes_ia(), key=lambda propuesta: propuesta.confianza, reverse=True)
         with QSignalBlocker(self.selector_propuesta):
             self.selector_propuesta.clear()
             for propuesta in propuestas:
@@ -341,17 +389,19 @@ class VentanaPrincipal(QMainWindow):
     def _mostrar_propuesta(self):
         propuesta = self.selector_propuesta.currentData()
         self.confirmar.setEnabled(bool(propuesta and propuesta.item))
+        revisar = propuesta is not None and propuesta.confianza < 85
+        self.advertencia_propuesta.setText("⚠ Revisar · confianza baja" if revisar else "")
+        self.advertencia_propuesta.setVisible(revisar)
         if propuesta is None:
             self.resumen_propuesta.setText("Sin partidas pendientes")
             self.resumen_propuesta.setStyleSheet("color: #4A5A70;")
             self.detalle_propuesta.clear()
+            reajustar_panel(self.detalle_propuesta)
             return
         elemento = self.motor.elemento(propuesta.guid)
         partida = f"{propuesta.item} · {propuesta.descripcion}" if propuesta.item else propuesta.descripcion
-        revision = " · ⚠ Revisar" if propuesta.confianza < 85 else ""
-        color = "#C2410C" if revision else "#5B21B6"
-        self.resumen_propuesta.setText(f"✦ {propuesta.confianza} %{revision}\n{partida}")
-        self.resumen_propuesta.setStyleSheet(f"color: {color}; font-weight: 700;")
+        self.resumen_propuesta.setText(f"✦ {propuesta.confianza} %\n{partida}")
+        self.resumen_propuesta.setStyleSheet("color: #5B21B6; font-weight: 700;")
         detalle = [" · ".join(d for d in (elemento.clase, elemento.nivel, elemento.material) if d),
                    propuesta.porque]
         if propuesta.alternativas:
@@ -359,6 +409,7 @@ class VentanaPrincipal(QMainWindow):
                 f"{item} · {confianza} %" for item, confianza in propuesta.alternativas
             ))
         self.detalle_propuesta.setText("\n\n".join(filter(None, detalle)))
+        reajustar_panel(self.detalle_propuesta)
 
     def _confirmar_propuesta(self):
         propuesta = self.selector_propuesta.currentData()
@@ -378,13 +429,16 @@ class VentanaPrincipal(QMainWindow):
     def _encuadrar_elemento(self, hoja, _columna):
         guid = hoja.data(0, Qt.ItemDataRole.UserRole)
         if guid:
+            self.boton_camara.setChecked(False)
             self.visor.encuadrar(guid)
 
 
 def main():
     aplicacion = QApplication(sys.argv)
     aplicacion.setApplicationName("Tracer")
-    aplicacion.setFont(QFont("Inter, Segoe UI"))
+    fuente = QFont()
+    fuente.setFamilies(["Inter", "Segoe UI", "DejaVu Sans"])
+    aplicacion.setFont(fuente)
     ventana = VentanaPrincipal(Motor())
     ventana.show()
     return aplicacion.exec()

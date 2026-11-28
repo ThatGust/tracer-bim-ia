@@ -2,8 +2,11 @@
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from shutil import copytree
 from time import monotonic
+from types import ModuleType
 
+import numpy as np
 import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -19,6 +22,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 def ventana(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setitem(sys.modules, "tracer.visor.visor3d", None)
+    monkeypatch.setitem(sys.modules, "tracer.captura.camara", None)
     aplicacion = QApplication.instance() or QApplication([])
     ventana = VentanaPrincipal(Motor(versiones=tmp_path / "versiones.jsonl"))
     yield ventana
@@ -30,6 +34,7 @@ def test_presupuesto_abre_en_el_contrato(ventana):
     assert ventana.selector_version.currentData() == 3
     assert "48,244.32" in ventana.costo_directo.text()
     assert ventana.tabla.rowCount() == len(ventana.motor.presupuesto(3).partidas)
+    assert not ventana.boton_camara.isEnabled()
 
 
 def test_plan_b_ventana_ancha_actualiza_presupuesto(ventana):
@@ -89,3 +94,53 @@ def test_trazabilidad_enlaza_apu_metrado_y_elemento(ventana):
     assert "IfcWindow" in dialogo.elemento.text()
     assert dialogo.guid in ventana.diferencias["08.01.01"].guids
     assert not dialogo.boton_visor.isEnabled()
+
+
+def test_camara_muestra_cuadro_y_se_detiene_al_cerrar(ventana, monkeypatch):
+    class Captura:
+        activa = False
+
+        def __init__(self, motor):
+            assert motor is ventana.motor
+
+        def iniciar(self):
+            self.activa = True
+
+        def detener(self):
+            self.activa = False
+
+        def ultimo_cuadro(self):
+            return np.zeros((40, 60, 3), dtype=np.uint8)
+
+    modulo = ModuleType("tracer.captura.camara")
+    modulo.Captura = Captura
+    monkeypatch.setitem(sys.modules, modulo.__name__, modulo)
+    con_camara = VentanaPrincipal(ventana.motor)
+    con_camara.show()
+    try:
+        con_camara.boton_camara.click()
+        limite = monotonic() + 2
+        while con_camara.panel_camara.pixmap().isNull() and monotonic() < limite:
+            QTest.qWait(10)
+        assert not con_camara.panel_camara.pixmap().isNull()
+        assert con_camara.panel_camara.captura.activa
+    finally:
+        con_camara.close()
+    assert not con_camara.panel_camara.captura.activa
+
+
+def test_confirmar_ventana_actualiza_la_partida(ventana, tmp_path):
+    datos = tmp_path / "datos"
+    copytree(ventana.motor.data, datos)
+    con_revision = VentanaPrincipal(Motor(data=datos, versiones=tmp_path / "revision.jsonl"))
+    try:
+        propuesta = con_revision.selector_propuesta.currentData()
+        assert propuesta.item == "08.01.01"
+        con_revision.confirmar.click()
+
+        fila = next(fila for fila in range(con_revision.tabla.rowCount())
+                    if con_revision.tabla.item(fila, 0).text() == "08.01.01")
+        assert con_revision.tabla.item(fila, 7).text() == "✓ Regla confirmada"
+        assert propuesta.guid not in {p.guid for p in con_revision.motor.pendientes_ia()}
+    finally:
+        con_revision.close()
