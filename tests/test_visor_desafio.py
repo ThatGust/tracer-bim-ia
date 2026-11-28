@@ -16,7 +16,12 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tracer.visor import mallas_desafio
-from tracer.visor.visor3d import COLORES_RESALTADO, ESTILO_CLASE, Visor3D
+from tracer.visor.visor3d import (
+    COLOR_MURO_ACABADO_BLANCO,
+    COLORES_RESALTADO,
+    ESTILO_CLASE,
+    Visor3D,
+)
 
 pv.OFF_SCREEN = True
 
@@ -75,6 +80,8 @@ def _muestra_v01() -> list[dict]:
             "longitud_m": 24.0,
             "ancho_m": 15.0,
             "espesor_m": 0.2,
+            "area_bruta_m2": 360.0,
+            "area_huecos_m2": 17.2,
         },
         {
             "id": "N1-D01-M01",
@@ -86,6 +93,15 @@ def _muestra_v01() -> list[dict]:
             "espesor_m": 0.15,
         },
         {
+            "id": "N1-D01-D01",
+            "familia": "Puerta",
+            "nivel": 1,
+            "departamento": "D01",
+            "ancho_m": 0.9,
+            "altura_m": 2.1,
+            "id_anfitrion": "N1-D01-M01",
+        },
+        {
             "id": "N1-D01-W01",
             "familia": "Ventana",
             "nivel": 1,
@@ -93,6 +109,14 @@ def _muestra_v01() -> list[dict]:
             "ancho_m": 1.5,
             "altura_m": 1.2,
             "id_anfitrion": "N1-D01-M01",
+        },
+        {
+            "id": "N1-D01-P01",
+            "familia": "Piso sala-comedor",
+            "nivel": 1,
+            "departamento": "D01",
+            "area_bruta_m2": 20.0,
+            "material": "Cerámico",
         },
         {
             "id": "N1-D01-E02",
@@ -125,10 +149,14 @@ def test_mallas_desafio_geometria_estructura():
     vy = mallas["VY-N1-A1-A2"]
     assert np.allclose(vy.bounds, [0.10, 0.40, 0.25, 6.0, 2.6, 3.0], atol=1e-6)
 
-    # Losa 15 x 24 m con espesor 0.20, cara superior en z = 3.0.
+    # Losa 15 x 24 m con espesor 0.20, cara superior en z = 3.0, y huecos reales (escalera + ascensor = 17.2 m²).
     losa = mallas["L-N1"]
     assert np.allclose(losa.bounds, [0.0, 15.0, 0.0, 24.0, 2.8, 3.0], atol=1e-6)
     assert str(losa.field_data["clase_ifc"][0]) == "IfcSlab"
+    assert np.isclose(losa.volume, (360.0 - 17.2) * 0.2, atol=1e-2)
+    # Piso P01 y puerta D01 presentes con su id para resaltar R2 y acabados.
+    assert "N1-D01-P01" in mallas and str(mallas["N1-D01-P01"].field_data["clase_ifc"][0]) == "IfcCovering"
+    assert "N1-D01-D01" in mallas and str(mallas["N1-D01-D01"].field_data["clase_ifc"][0]) == "IfcDoor"
 
 
 def test_mallas_desafio_opciones_losas_y_esquematicos():
@@ -209,8 +237,9 @@ def test_visor3d_desde_mallas_resaltar_obra_y_actualizar():
         v02[0]["longitud_m"] = 0.45
         v02[0]["ancho_m"] = 0.45
         v02[0]["z2_m"] = 2.75
-        v02[5]["ancho_m"] = 1.8
-        v02[5]["altura_m"] = 1.5
+        w01 = next(e for e in v02 if e["id"] == "N1-D01-W01")
+        w01["ancho_m"] = 1.8
+        w01["altura_m"] = 1.5
         visor.actualizar_mallas(mallas_desafio(v02))
         assert np.allclose(visor._mallas["C-N1-A1"].bounds, [0.025, 0.475, 0.025, 0.475, 0.0, 2.75], atol=1e-6)
         assert visor._resaltados.get("C-N1-A1") == "obra"
@@ -251,6 +280,31 @@ def test_visor3d_navegacion_libre_con_z_fijo():
         # R vuelve a centrar la vista general.
         QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_R)
         assert np.allclose(visor._plotter.camera.up, (0.0, 0.0, 1.0), atol=1e-6)
+
+        # Fases constructivas Gris / Rojo / Blanco (tecla F y API mostrar_fase).
+        assert visor.fase_actual == "completo"
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_F)
+        assert visor.fase_actual == "gris"
+        assert bool(visor._actores["C-N1-A1"].GetVisibility()) is True
+        assert bool(visor._actores["N1-D01-M01"].GetVisibility()) is False
+        assert bool(visor._actores["N1-D01-W01"].GetVisibility()) is False
+        assert bool(visor._actores["N1-D01-P01"].GetVisibility()) is False
+
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_F)
+        assert visor.fase_actual == "rojo"
+        assert bool(visor._actores["C-N1-A1"].GetVisibility()) is True
+        assert bool(visor._actores["N1-D01-M01"].GetVisibility()) is True
+        assert bool(visor._actores["N1-D01-W01"].GetVisibility()) is False
+
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_F)
+        assert visor.fase_actual == "blanco"
+        assert bool(visor._actores["N1-D01-W01"].GetVisibility()) is True
+        assert bool(visor._actores["N1-D01-P01"].GetVisibility()) is True
+        color_muro = np.array(visor._actores["N1-D01-M01"].GetProperty().GetColor())
+        assert np.allclose(color_muro, pv.Color(COLOR_MURO_ACABADO_BLANCO).float_rgb, atol=1e-2)
+
+        QTest.keyClick(visor._plotter.interactor, Qt.Key.Key_F)
+        assert visor.fase_actual == "completo"
     finally:
         visor.close()
         app.processEvents()
@@ -263,8 +317,8 @@ def test_mallas_desafio_con_json_oficial_si_existe():
     datos = json.loads(ruta.read_text(encoding="utf-8"))
     v01 = datos["versiones"]["V01"]
     mallas = mallas_desafio(v01)
-    # 80 columnas + 52 vigas X + 64 vigas Y + 4 losas + 32 muros + 16 ventanas = 248.
-    assert len(mallas) == 248
-    assert "C-N1-A1" in mallas and "N1-D01-W01" in mallas and "L-N4" in mallas
+    # 80 col + 52 vx + 64 vy + 4 losas + 32 muros + 16 ventanas + 16 puertas + 32 pisos = 296.
+    assert len(mallas) == 296
+    assert "C-N1-A1" in mallas and "N1-D01-W01" in mallas and "N1-D01-P01" in mallas and "L-N4" in mallas
     estricto = mallas_desafio(v01, incluir_esquematicos=False)
     assert len(estricto) == 200

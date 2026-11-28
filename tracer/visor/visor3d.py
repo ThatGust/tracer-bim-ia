@@ -39,22 +39,38 @@ COLOR_ESCANEO_SIN_DATO = "#64748B"  # gris: sin distancia asociada
 NOMBRE_ACTOR_ESCANEO = "__escaneo__"
 NOMBRE_LEYENDA_ESCANEO = "__leyenda_escaneo__"
 
-# Colores base (hex, opacidad) por clase IFC.
+# Colores base (hex, opacidad) por clase IFC — lectura constructiva Gris / Rojo / Blanco.
 ESTILO_CLASE: dict[str, tuple[str, float]] = {
-    "IfcWall": ("#D9A791", 1.0),
-    "IfcWallStandardCase": ("#D9A791", 1.0),
-    "IfcSlab": ("#B8C2CC", 1.0),
-    "IfcWindow": ("#6BB6E8", 0.45),
-    "IfcDoor": ("#A47148", 1.0),
-    "IfcCovering": ("#D8D2C5", 1.0),
-    "IfcColumn": ("#9AA6B2", 1.0),
-    "IfcBeam": ("#9AA6B2", 1.0),
-    "IfcFooting": ("#8C98A4", 1.0),
-    "IfcStair": ("#B0BAC4", 1.0),
+    "IfcWall": ("#C46D52", 1.0),              # Rojo ladrillo (obra gruesa / albañilería)
+    "IfcWallStandardCase": ("#C46D52", 1.0),
+    "IfcSlab": ("#BDC6D0", 1.0),              # Gris claro (losa de concreto)
+    "IfcWindow": ("#59AEE6", 0.50),           # Vidrio arquitectónico (acabados)
+    "IfcDoor": ("#9B6740", 1.0),              # Carpintería madera (acabados)
+    "IfcCovering": ("#F3EFE7", 1.0),          # Blanco cálido (acabados / pisos / enchapes)
+    "IfcColumn": ("#8D99A6", 1.0),            # Gris concreto (estructura)
+    "IfcBeam": ("#96A2AF", 1.0),              # Gris concreto (estructura)
+    "IfcFooting": ("#7F8C99", 1.0),
+    "IfcStair": ("#A8B3BE", 1.0),
     "IfcRailing": ("#64748B", 1.0),
     "IfcBuildingElementProxy": ("#94A3B8", 1.0),
 }
 ESTILO_POR_DEFECTO: tuple[str, float] = ("#CBD5E1", 1.0)
+
+# Fases constructivas (arquitectura: Gris = estructura, Rojo = albañilería, Blanco = acabados).
+FASES_CONSTRUCTIVAS: tuple[str, ...] = ("completo", "gris", "rojo", "blanco")
+CLASES_FASE_GRIS: frozenset[str] = frozenset(
+    {"IfcColumn", "IfcBeam", "IfcSlab", "IfcFooting", "IfcStair"}
+)
+CLASES_FASE_ROJO: frozenset[str] = frozenset({"IfcWall", "IfcWallStandardCase"})
+CLASES_FASE_BLANCO: frozenset[str] = frozenset({"IfcCovering", "IfcWindow", "IfcDoor", "IfcRailing"})
+COLOR_MURO_ACABADO_BLANCO = "#F2EFE9"
+COLOR_PORCELANATO_BLANCO = "#FAF8F5"
+ETIQUETA_FASE: dict[str, str] = {
+    "completo": "Fases: Completo (Gris · Rojo · Blanco)",
+    "gris": "Fase: GRIS · Estructura (concreto)",
+    "rojo": "Fase: ROJO · Albañilería y muros",
+    "blanco": "Fase: BLANCO · Acabados y enchapes",
+}
 
 CLASES_EXCLUIDAS = ("IfcOpeningElement", "IfcSpace")
 
@@ -72,6 +88,7 @@ class _MetaElemento:
     ranura: str | None = None
     variante: str | None = None
     marcador: int | None = None
+    material: str = ""
 
 
 def _extraer_mallas_modelo(modelo: ifcopenshell.file) -> dict[str, pv.PolyData]:
@@ -207,11 +224,14 @@ def _metadatos_desde_mallas(
     for guid, malla in mallas.items():
         clase = (clases or {}).get(guid, "")
         nombre = ""
+        material = ""
         if not clase and "clase_ifc" in malla.field_data and len(malla.field_data["clase_ifc"]) > 0:
             clase = str(malla.field_data["clase_ifc"][0])
         if "nombre" in malla.field_data and len(malla.field_data["nombre"]) > 0:
             nombre = str(malla.field_data["nombre"][0])
-        metadatos[guid] = _MetaElemento(guid=guid, clase=clase, nombre=nombre or guid)
+        if "material" in malla.field_data and len(malla.field_data["material"]) > 0:
+            material = str(malla.field_data["material"][0])
+        metadatos[guid] = _MetaElemento(guid=guid, clase=clase, nombre=nombre or guid, material=material)
     return metadatos
 
 
@@ -247,6 +267,9 @@ class Visor3D(QWidget):
         self._resaltados: dict[str, str] = {}
         self._visibles: dict[str, bool] = {}
         self._estado_ranuras: dict[str, str] = {}
+        self._fase_actual: str = "completo"
+        self._actor_base_suelo: object | None = None
+        self._actor_etiqueta_fase: object | None = None
         self._actor_escaneo: object | None = None
         self._actor_leyenda_escaneo: object | None = None
         self._nube_escaneo: pv.PolyData | None = None
@@ -317,11 +340,54 @@ class Visor3D(QWidget):
         else:
             self._renderizar()
 
+    def _estilo_elemento(self, meta: _MetaElemento | None) -> tuple[str, float]:
+        clase = meta.clase if meta is not None else ""
+        color, opacidad = ESTILO_CLASE.get(clase, ESTILO_POR_DEFECTO)
+        if meta is not None and clase == "IfcCovering" and "porcelanato" in meta.material.lower():
+            return COLOR_PORCELANATO_BLANCO, opacidad
+        return color, opacidad
+
     def _construir_escena(self) -> None:
+        if self._actor_base_suelo is not None:
+            try:
+                self._plotter.remove_actor(self._actor_base_suelo, render=False)
+            except Exception:
+                pass
+            self._actor_base_suelo = None
+
+        # Base sutil del terreno (z = -0.08..0) para asentar visualmente el volumen en 3D.
+        if self._mallas:
+            xs, ys, zs = [], [], []
+            for m in self._mallas.values():
+                b = m.bounds
+                xs.extend((b[0], b[1]))
+                ys.extend((b[2], b[3]))
+                zs.append(b[4])
+            if xs and ys and zs:
+                margen = 2.0
+                z0 = min(zs)
+                suelo = pv.Box(
+                    bounds=(min(xs) - margen, max(xs) + margen, min(ys) - margen, max(ys) + margen, z0 - 0.08, z0 - 0.005)
+                )
+                actor_suelo = self._plotter.add_mesh(
+                    suelo,
+                    name="__suelo_base__",
+                    color="#E3E9F0",
+                    opacity=0.85,
+                    smooth_shading=False,
+                    ambient=0.45,
+                    diffuse=0.55,
+                    specular=0.05,
+                    reset_camera=False,
+                    pickable=False,
+                )
+                if hasattr(actor_suelo, "SetPickable"):
+                    actor_suelo.SetPickable(False)
+                self._actor_base_suelo = actor_suelo
+
         for guid, malla in self._mallas.items():
             meta = self._metadatos.get(guid)
-            clase = meta.clase if meta is not None else ""
-            color, opacidad = ESTILO_CLASE.get(clase, ESTILO_POR_DEFECTO)
+            color, opacidad = self._estilo_elemento(meta)
             actor = self._plotter.add_mesh(
                 malla,
                 name=guid,
@@ -329,14 +395,17 @@ class Visor3D(QWidget):
                 opacity=opacidad,
                 smooth_shading=False,
                 ambient=AMBIENTE_BASE,
-                diffuse=0.70,
-                specular=0.15,
+                diffuse=0.72,
+                specular=0.16,
                 reset_camera=False,
             )
             self._actores[guid] = actor
             self._actor_a_guid[id(actor)] = guid
             self._estilo_base[guid] = (color, opacidad)
             self._visibles[guid] = True
+
+        if self._fase_actual != "completo":
+            self._aplicar_fase_escena()
 
     def _configurar_navegacion(self) -> None:
         """Navegación arquitectónica con Z vertical fijo y desplazamiento libre (interior/exterior).
@@ -367,7 +436,7 @@ class Visor3D(QWidget):
 
         try:
             self._plotter.add_text(
-                "Izq.: girar (Z fijo) · Der./Shift: desplazar · Rueda/WASD/QE: volar · R: centrar",
+                "Izq.: girar (Z fijo) · Der./Shift: desplazar · Rueda/WASD/QE: volar · F: fases · R: centrar",
                 position="lower_right",
                 font_size=8,
                 color="#4A5A70",
@@ -375,6 +444,67 @@ class Visor3D(QWidget):
             )
         except Exception:
             pass
+
+    @property
+    def fase_actual(self) -> str:
+        """Fase constructiva activa: 'completo', 'gris', 'rojo' o 'blanco'."""
+        return self._fase_actual
+
+    def _visibilidad_por_fase(self, guid: str) -> bool:
+        meta = self._metadatos.get(guid)
+        if meta is not None and meta.ranura is not None and meta.ranura in self._estado_ranuras:
+            if meta.variante != self._estado_ranuras[meta.ranura]:
+                return False
+        clase = meta.clase if meta is not None else ""
+        if self._fase_actual == "gris":
+            return clase in CLASES_FASE_GRIS
+        if self._fase_actual == "rojo":
+            return clase in CLASES_FASE_GRIS or clase in CLASES_FASE_ROJO
+        return True
+
+    def _aplicar_fase_escena(self) -> None:
+        for guid, actor in self._actores.items():
+            visible = self._visibilidad_por_fase(guid)
+            actor.SetVisibility(visible)
+            self._visibles[guid] = visible
+            if guid in self._resaltados:
+                continue
+            meta = self._metadatos.get(guid)
+            clase = meta.clase if meta is not None else ""
+            color_base, opacidad = self._estilo_base[guid]
+            if self._fase_actual == "blanco" and clase in CLASES_FASE_ROJO:
+                self._aplicar_estilo_actor(guid, COLOR_MURO_ACABADO_BLANCO, opacidad, AMBIENTE_BASE)
+            else:
+                self._aplicar_estilo_actor(guid, color_base, opacidad, AMBIENTE_BASE)
+
+        try:
+            if self._actor_etiqueta_fase is not None:
+                self._plotter.remove_actor(self._actor_etiqueta_fase, render=False)
+                self._actor_etiqueta_fase = None
+            if self._fase_actual != "completo":
+                self._actor_etiqueta_fase = self._plotter.add_text(
+                    ETIQUETA_FASE[self._fase_actual],
+                    position="upper_left",
+                    font_size=9,
+                    color="#13233A",
+                    name="__etiqueta_fase__",
+                )
+        except Exception:
+            self._actor_etiqueta_fase = None
+
+    def mostrar_fase(self, fase: str) -> None:
+        """Cambia la lectura constructiva: 'completo', 'gris' (estructura), 'rojo' (albañilería) o 'blanco' (acabados)."""
+        if fase not in FASES_CONSTRUCTIVAS:
+            raise ValueError(f"Fase no válida: {fase!r}. Usa una de: {', '.join(FASES_CONSTRUCTIVAS)}.")
+        self._fase_actual = fase
+        self._aplicar_fase_escena()
+        self._renderizar()
+
+    def alternar_fase(self) -> str:
+        """Cicla completo → gris → rojo → blanco → completo y devuelve la nueva fase."""
+        idx = (FASES_CONSTRUCTIVAS.index(self._fase_actual) + 1) % len(FASES_CONSTRUCTIVAS)
+        self.mostrar_fase(FASES_CONSTRUCTIVAS[idx])
+        return self._fase_actual
 
     def _paso_vuelo(self) -> float:
         """Paso de desplazamiento en metros proporcional al tamaño del modelo."""
@@ -437,6 +567,9 @@ class Visor3D(QWidget):
             return True
         if tecla in (Qt.Key.Key_Q, Qt.Key.Key_PageDown):
             self.mover_camara(arriba=-paso)
+            return True
+        if tecla == Qt.Key.Key_F:
+            self.alternar_fase()
             return True
         if tecla == Qt.Key.Key_R:
             self._ajustar_vista_inicial()
@@ -527,6 +660,9 @@ class Visor3D(QWidget):
         if guid not in self._actores:
             return
         color, opacidad = self._estilo_base[guid]
+        meta = self._metadatos.get(guid)
+        if self._fase_actual == "blanco" and meta is not None and meta.clase in CLASES_FASE_ROJO:
+            color = COLOR_MURO_ACABADO_BLANCO
         self._aplicar_estilo_actor(guid, color, opacidad, AMBIENTE_BASE)
         self._resaltados.pop(guid, None)
 
