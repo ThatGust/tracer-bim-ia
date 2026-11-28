@@ -11,7 +11,7 @@ Sin Qt: `motor.suscribir` avisa desde ESTE hilo; en Qt reenvía con una señal.
 
 AR nivel 1 automática: Captura se suscribe al motor y, con cada versión nueva (de la cámara o
 del plan B), dibuja en ultimo_cuadro() la variación neta que da motor.comparar (p. ej.
-"▲ +S/ 531.36 · Ventana V-2 ancha") sobre el marcador de la pieza que cambió durante ~8 s;
+"▲ +S/ … · Ventana W01 1.80×1.50 m") sobre el marcador de la pieza que cambió durante ~8 s;
 si esa pieza no se ve, la etiqueta va arriba a la izquierda. Los montos salen SOLO del motor.
 
 Un archivo de video (p. ej. el de `python -m tracer.captura.simulador --video salida.mp4`) se
@@ -42,9 +42,14 @@ SEGUNDOS_ETIQUETA = 8.0
 
 
 def nombre_corto(cfg_ranuras: dict, ranura: str) -> str:
-    """"Ventana V-2 (sala)" -> "Ventana V-2"; nombres largos se quedan en la primera palabra."""
+    """"Ventana W01 (16 dptos)" -> "Ventana W01"; nombres largos se quedan en la primera palabra."""
     nombre = cfg_ranuras["ranuras"].get(ranura, {}).get("nombre", ranura).split("(")[0].strip()
     return nombre if len(nombre) <= 16 else nombre.split()[0]
+
+
+def texto_variante(cfg_ranuras: dict, ranura: str, variante: str) -> str:
+    """Descripción legible de una variante ("1.80×1.50 m") si ranuras.json la trae; si no, su clave ("v02")."""
+    return cfg_ranuras["ranuras"].get(ranura, {}).get("descripciones", {}).get(variante, variante)
 
 
 def etiqueta_de_version(motor, version: Version, cfg_ranuras: dict) -> tuple[str, tuple, list[str]] | None:
@@ -67,13 +72,61 @@ def etiqueta_de_version(motor, version: Version, cfg_ranuras: dict) -> tuple[str
         inicio, color = f"▼ -S/ {-neto:,.2f}", overlay.BAJA
     else:
         inicio, color = "S/ 0.00", overlay.GRIS
-    piezas = ", ".join(f"{nombre_corto(cfg_ranuras, r)} {version.ranuras[r]}" for r in cambiadas)
+    piezas = ", ".join(f"{nombre_corto(cfg_ranuras, r)} {texto_variante(cfg_ranuras, r, version.ranuras[r])}"
+                       for r in cambiadas)
     return f"{inicio} · {piezas}", color, cambiadas
 
 
 def es_archivo(fuente) -> bool:
     """True si la fuente es un archivo de video en disco (no un índice ni una URL)."""
     return isinstance(fuente, (str, os.PathLike)) and not str(fuente).isdigit() and os.path.isfile(fuente)
+
+
+class LectorUltimoCuadro:
+    """Lee una cámara en vivo en su propio hilo y guarda SOLO el último cuadro (de tracer-camara).
+
+    Con cámaras IP (DroidCam, IP Webcam) OpenCV acumula cuadros si el procesamiento va más lento que
+    la cámara, y la imagen se queda segundos atrás. Así siempre se procesa lo más reciente.
+    Misma interfaz que cv2.VideoCapture (isOpened / read / release / get)."""
+
+    def __init__(self, video):
+        self.video = video
+        self._cond = threading.Condition()
+        self._cuadro, self._numero, self._leido, self._fallo = None, 0, 0, False
+        self._parar = threading.Event()
+        self._hilo = threading.Thread(target=self._bucle, name="tracer-lector", daemon=True)
+        self._hilo.start()
+
+    def _bucle(self) -> None:
+        while not self._parar.is_set():
+            ok, cuadro = self.video.read()
+            with self._cond:
+                if not ok or cuadro is None:
+                    self._fallo = True
+                    self._cond.notify_all()
+                    return
+                self._cuadro, self._numero = cuadro, self._numero + 1
+                self._cond.notify_all()
+
+    def isOpened(self) -> bool:
+        return self.video.isOpened()
+
+    def get(self, prop):
+        return self.video.get(prop)
+
+    def read(self, espera: float = 2.0):
+        """Devuelve un cuadro más nuevo que el anterior (espera hasta `espera` s); (False, None) si se cayó."""
+        with self._cond:
+            self._cond.wait_for(lambda: self._numero > self._leido or self._fallo, timeout=espera)
+            if self._numero > self._leido:
+                self._leido = self._numero
+                return True, self._cuadro
+            return False, None
+
+    def release(self) -> None:
+        self._parar.set()
+        self._hilo.join(1.0)
+        self.video.release()
 
 
 def abrir_camara(fuente: int | str, ancho: int = 1280, alto: int = 720):
@@ -101,6 +154,7 @@ class Captura:
             indice_camara = os.getenv("TRACER_CAMARA", "").strip() or 0
         self.fuente = indice_camara
         self.archivo = abrir is None and es_archivo(indice_camara)
+        self._en_vivo = abrir is None and not self.archivo
         self.fin_video = False
         self._abrir = abrir or (lambda: abrir_camara(indice_camara))
         self._indice = deteccion.indice_marcadores(self.cfg)
@@ -231,10 +285,12 @@ class Captura:
         origen = "VIDEO (maqueta virtual)" if self.archivo else "CAMARA (simula escaner de obra)"
         lineas = [f"{origen} | esquinas {esquinas}/4 | {self.fps:.0f} fps"]
         for ranura, datos in self.cfg["ranuras"].items():
-            linea = f"{ranura} {datos.get('nombre', '')}: {self.estabilizador.ranuras.get(ranura, '-')}"
+            actual = self.estabilizador.ranuras.get(ranura)
+            linea = (f"{ranura} {datos.get('nombre', '')}: "
+                     f"{texto_variante(self.cfg, ranura, actual) if actual else '-'}")
             if ranura in espera:
                 variante, cuenta = espera[ranura]
-                linea += f"  -> {variante} ({cuenta}/{self.estabilizador.n})"
+                linea += f"  -> {texto_variante(self.cfg, ranura, variante)} ({cuenta}/{self.estabilizador.n})"
             lineas.append(linea)
         if self.error:
             lineas.append(f"ERROR {self.error}"[:90])
@@ -273,6 +329,8 @@ class Captura:
                     self._parar.wait(2)
                     continue
                 self.conectada, self.error = True, None
+                if self._en_vivo:  # cámara real o IP: procesar siempre el cuadro más reciente
+                    video = LectorUltimoCuadro(video)
                 if self.archivo:
                     fps_video = video.get(cv2.CAP_PROP_FPS) or 0
                     periodo = 1 / fps_video if 1 <= fps_video <= 120 else 1 / 20

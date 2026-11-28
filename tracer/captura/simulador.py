@@ -2,15 +2,16 @@
 
 Sirve para probar TODO sin maqueta física ni impresora.
 
-    python -m tracer.captura.simulador --video salida.mp4      # ~10 s: 12+15, a los 4 s 13+15, a los 7 s mano 2 s
-    python -m tracer.captura.diagnostico --camara salida.mp4 --esperado R1=ancha,R2=ceramico
+    python -m tracer.captura.simulador --video salida.mp4      # ~10 s: todo v01; a los 4 s R1 pasa a v02; 7–9 s mano sobre R1
+    python -m tracer.captura.diagnostico --camara salida.mp4 --esperado R1=v02,R2=v01
     set TRACER_CAMARA=salida.mp4  &&  python -m tracer          # la app usa el video como "cámara de obra"
                                                                # (PowerShell: $env:TRACER_CAMARA="salida.mp4")
 
     python -m tracer.captura.simulador --ventana               # maqueta en pantalla completa para apuntarle la webcam
-        teclas: 1/2 = R1 normal/ancha · 3/4 = R2 vinílico/cerámico · h = mano encima de R1 · q/Esc = salir
+        teclas (Desafío 3): 1/2 = R1 ventana W01 v01/v02 · 3/4 = R2 piso P01 · 5/6 = R3 columnas ·
+        7/8 = R4 losas · 9/0 = R5 tomacorrientes · h = mano encima de R1 · q/Esc = salir
 
-Las teclas se asignan en el orden de data/ranuras.json (ranura por ranura, variante por variante).
+Las teclas se asignan en el orden de data/ranuras.json (ranura por ranura, variante por variante: 1…9, 0).
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import cv2
 import numpy as np
 
 from tracer.captura.deteccion import diccionario, esquinas_de
+from tracer.captura.overlay import ascii_cv
 
 RAIZ = Path(__file__).resolve().parents[2]
 ANCHO, ALTO = 1280, 720
@@ -38,15 +40,16 @@ def cargar_cfg(ruta: str | Path | None = None) -> dict:
 
 
 def posiciones_ranuras(cfg: dict) -> dict[str, tuple[int, int]]:
-    """Centro de cada ranura dentro de la base. R1 (ventana) en el muro de arriba, R2 (piso) al centro;
-    ranuras adicionales se reparten en una fila abajo."""
+    """Centro de cada ranura dentro de la base, en una grilla de hasta 3 columnas (en el orden de ranuras.json),
+    lejos de las esquinas."""
     x0, y0, x1, y1 = BASE
-    fijas = {"R1": (x0 + int(0.38 * (x1 - x0)), y0 + int(0.24 * (y1 - y0))),
-             "R2": (x0 + int(0.62 * (x1 - x0)), y0 + int(0.62 * (y1 - y0)))}
-    otras = [r for r in cfg["ranuras"] if r not in fijas]
-    for i, r in enumerate(otras):
-        fijas[r] = (x0 + int((i + 1) / (len(otras) + 1) * (x1 - x0)), y0 + int(0.86 * (y1 - y0)))
-    return {r: fijas[r] for r in cfg["ranuras"]}
+    ranuras = list(cfg["ranuras"])
+    columnas = min(3, max(1, len(ranuras)))
+    filas = -(-len(ranuras) // columnas)
+    xs = [0.5] if columnas == 1 else [0.22 + 0.56 * c / (columnas - 1) for c in range(columnas)]
+    ys = [0.5] if filas == 1 else [0.33 + 0.36 * f / (filas - 1) for f in range(filas)]
+    return {r: (x0 + int(xs[i % columnas] * (x1 - x0)), y0 + int(ys[i // columnas] * (y1 - y0)))
+            for i, r in enumerate(ranuras)}
 
 
 def _pegar_marcador(img: np.ndarray, marcador: int, centro: tuple[int, int], lado: int) -> None:
@@ -68,13 +71,11 @@ def plano(cfg: dict, estado: dict[str, str], tapar: set[str] = frozenset(), ayud
     img = np.full((ALTO, ANCHO, 3), MESA, np.uint8)
     x0, y0, x1, y1 = BASE
     cv2.rectangle(img, (x0, y0), (x1, y1), CARTON, -1)
-    # Planta simple de la vivienda: muros perimetrales, un tabique y el piso de la sala.
+    # Planta simple: muros perimetrales y piso (las piezas de cada ranura van en una grilla adentro).
     m = 70
     cv2.rectangle(img, (x0 + m, y0 + m), (x1 - m, y1 - m), PISO, -1)
     cv2.rectangle(img, (x0 + m, y0 + m), (x1 - m, y1 - m), MURO, 14)
-    xt = x0 + int(0.55 * (x1 - x0))
-    cv2.line(img, (xt, y0 + m), (xt, y0 + int(0.45 * (y1 - y0))), MURO, 10)
-    _texto(img, "DATOS DE EJEMPLO - maqueta virtual", (x0 + 120, y1 - m - 12), 0.55, (90, 90, 90))
+    _texto(img, "DATOS DE EJEMPLO - maqueta virtual (Desafio 3)", (x0 + 120, y1 - m - 12), 0.55, (90, 90, 90))
 
     esquinas = esquinas_de(cfg)
     pos_esq = [(x0 + 50, y0 + 50), (x1 - 50, y0 + 50), (x1 - 50, y1 - 50), (x0 + 50, y1 - 50)]
@@ -82,11 +83,14 @@ def plano(cfg: dict, estado: dict[str, str], tapar: set[str] = frozenset(), ayud
         _pegar_marcador(img, marcador, centro, LADO_ESQUINA)
 
     for ranura, centro in posiciones_ranuras(cfg).items():
-        nombre = cfg["ranuras"][ranura].get("nombre", ranura)
-        _texto(img, f"{ranura} {nombre}"[:30], (centro[0] - 70, centro[1] - 48), 0.5, (70, 70, 70))
+        datos = cfg["ranuras"][ranura]
+        nombre = ascii_cv(f"{ranura} {datos.get('nombre', ranura).split('(')[0].strip()}")[:22]
+        _texto(img, nombre, (centro[0] - 4 * len(nombre), centro[1] - 46), 0.45, (70, 70, 70))
         variante = estado.get(ranura)
         if variante is not None:
-            _pegar_marcador(img, int(cfg["ranuras"][ranura]["variantes"][variante]), centro, LADO_PIEZA)
+            _pegar_marcador(img, int(datos["variantes"][variante]), centro, LADO_PIEZA)
+            desc = ascii_cv(f"{variante} {datos.get('descripciones', {}).get(variante, '')}".strip())[:22]
+            _texto(img, desc, (centro[0] - 4 * len(desc), centro[1] + 56), 0.45, (70, 70, 70))
         else:
             cv2.rectangle(img, (centro[0] - 30, centro[1] - 30), (centro[0] + 30, centro[1] + 30), MURO, 2)
         if ranura in tapar:
@@ -123,10 +127,36 @@ def _vineta(h: int, w: int) -> np.ndarray:
     return (1 - 0.125 * (((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2))[..., None]
 
 
-def linea_tiempo_demo(t: float) -> tuple[dict[str, str], set[str]]:
-    """Guion del video: 0–4 s V-2 normal + cerámico; 4 s cambia a V-2 ancha; 7–9 s mano sobre R1."""
-    estado = {"R1": "normal" if t < 4 else "ancha", "R2": "ceramico"}
-    return estado, ({"R1"} if 7 <= t < 9 else set())
+def estado_inicial(cfg: dict) -> dict[str, str]:
+    """Punto de partida de la maqueta: la primera variante de cada ranura (v01 en el Desafío 3) y, si
+    data/versiones_inicial.jsonl trae un estado válido para estas ranuras (demo: contrato v3), ese estado."""
+    estado = {r: next(iter(d["variantes"])) for r, d in cfg["ranuras"].items()}
+    ruta = RAIZ / "data" / "versiones_inicial.jsonl"
+    if ruta.exists():
+        lineas = [ln for ln in ruta.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        contrato = json.loads(lineas[-1]).get("ranuras", {}) if lineas else {}
+        validas = {r: v for r, v in contrato.items() if v in cfg["ranuras"].get(r, {}).get("variantes", {})}
+        if len(validas) == len(contrato):  # solo si encaja entero con esta configuración
+            estado.update(validas)
+    return estado
+
+
+def cfg_desafio() -> dict:
+    """Ranuras FÍSICAS del Desafío 3 (R1–R5, marcadores 10–19; sin R6, que es un precio), desde MotorDesafio."""
+    from tracer.desafio.motor_desafio import CAMBIOS, ESQUINAS
+    return {"esquinas": list(ESQUINAS),
+            "ranuras": {k: {c: v[c] for c in ("nombre", "variantes", "descripciones")}
+                        for k, v in CAMBIOS.items() if v["campos"]}}
+
+
+def linea_tiempo_demo(t: float, cfg: dict) -> tuple[dict[str, str], set[str]]:
+    """Guion del video: 0–4 s todo v01; a los 4 s la primera ranura (R1, ventana W01) pasa a su segunda
+    variante (v02); de 7 a 9 s una mano la tapa (no debe cambiar nada)."""
+    estado = estado_inicial(cfg)
+    primera = next(iter(cfg["ranuras"]))
+    if t >= 4:
+        estado[primera] = list(cfg["ranuras"][primera]["variantes"])[-1]
+    return estado, ({primera} if 7 <= t < 9 else set())
 
 
 def generar_video(ruta: str | Path, cfg: dict | None = None, segundos: float = 10.0, fps: int = 20,
@@ -144,7 +174,7 @@ def generar_video(ruta: str | Path, cfg: dict | None = None, segundos: float = 1
     try:
         for i in range(int(segundos * fps)):
             t = i / fps
-            estado, tapar = guion(t)
+            estado, tapar = guion(t, cfg)
             escritor.write(camara(plano(cfg, estado, tapar), t, semilla=i))
     finally:
         escritor.release()
@@ -152,21 +182,20 @@ def generar_video(ruta: str | Path, cfg: dict | None = None, segundos: float = 1
 
 
 def teclas(cfg: dict) -> dict[int, tuple[str, str]]:
-    """{código de tecla: (ranura, variante)}: '1', '2', … en el orden de ranuras.json."""
+    """{código de tecla: (ranura, variante)}: '1'…'9' y '0' (10 variantes) en el orden de ranuras.json."""
     pares = [(r, v) for r, d in cfg["ranuras"].items() for v in d["variantes"]]
-    return {ord(str(i + 1)): par for i, par in enumerate(pares[:9])}
+    return {ord("1234567890"[i]): par for i, par in enumerate(pares[:10])}
 
 
 def ventana(cfg: dict | None = None, pantalla_completa: bool = True) -> None:
     """Muestra la maqueta virtual en una ventana para apuntarle la webcam real."""
     cfg = cfg or cargar_cfg()
     mapa = teclas(cfg)
-    estado = {r: next(iter(d["variantes"])) for r, d in cfg["ranuras"].items()}
-    if "R2" in estado and "ceramico" in cfg["ranuras"]["R2"]["variantes"]:
-        estado["R2"] = "ceramico"  # mismo punto de partida que el contrato (v3)
+    estado = estado_inicial(cfg)  # el proyecto original (V01)
     primera = next(iter(cfg["ranuras"]))
     tapar: set[str] = set()
-    ayuda = "  ".join(f"{chr(k)}={r} {v}" for k, (r, v) in mapa.items()) + f"  h=mano sobre {primera}  q=salir"
+    pares = [f"{chr(k)}={r} {v}" for k, (r, v) in mapa.items()]
+    ayuda = "  ".join(pares[:6]) + "\n" + "  ".join(pares[6:]) + f"  h=mano sobre {primera}  q=salir"
     nombre = "Tracer - maqueta virtual (q para salir)"
     cv2.namedWindow(nombre, cv2.WINDOW_NORMAL)
     if pantalla_completa:
@@ -197,18 +226,19 @@ def main() -> None:
     ap.add_argument("--fps", type=int, default=20)
     ap.add_argument("--en_ventana", action="store_true", help="con --ventana: no usar pantalla completa")
     ap.add_argument("--ranuras", default=None, help="ranuras.json (por defecto data/ranuras.json)")
+    ap.add_argument("--desafio", action="store_true", help="maqueta con las ranuras del Desafío 3 (R1–R5)")
     args = ap.parse_args()
     for flujo in (sys.stdout, sys.stderr):
         if hasattr(flujo, "reconfigure"):
             flujo.reconfigure(encoding="utf-8", errors="replace")
-    cfg = cargar_cfg(args.ranuras)
+    cfg = cfg_desafio() if args.desafio else cargar_cfg(args.ranuras)
     if args.ventana:
         ventana(cfg, pantalla_completa=not args.en_ventana)
         return
     ruta = generar_video(args.video, cfg, args.segundos, args.fps)
     print(f"Listo: {ruta} ({args.segundos:.0f} s a {args.fps} fps)")
-    print("Guion: 0-4 s V-2 normal + ceramico | 4 s cambia a V-2 ancha | 7-9 s mano sobre la ventana")
-    print(f"Probar: python -m tracer.captura.diagnostico --camara {ruta} --esperado R1=ancha,R2=ceramico")
+    print("Guion: 0-4 s todo v01 | 4 s R1 (ventana W01) pasa a v02 | 7-9 s mano sobre la ventana")
+    print(f"Probar: python -m tracer.captura.diagnostico --camara {ruta} --esperado R1=v02,R2=v01")
 
 
 if __name__ == "__main__":

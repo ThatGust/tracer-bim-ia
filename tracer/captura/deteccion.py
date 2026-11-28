@@ -1,7 +1,7 @@
 """Detección de piezas de la maqueta con ArUco (DICT_4X4_50). Funciones puras: sin cámara ni estado.
 
     cfg = motor.ranuras                       # o json de data/ranuras.json
-    detectar(cuadro, cfg)                     # {"R1": ("ancha", 13), "R2": ("ceramico", 15)}
+    detectar(cuadro, cfg)                     # {"R1": ("v02", 11), "R2": ("v01", 12)}
 
 - El ID del marcador basta para saber ranura y variante (tabla de data/ranuras.json).
 - Las esquinas (IDs 0–3: 0 arriba-izq, 1 arriba-der, 2 abajo-der, 3 abajo-izq) no son piezas:
